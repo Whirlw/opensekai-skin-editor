@@ -1172,3 +1172,89 @@ test('实机帧保留返回的 PNG，拒绝缺帧与尺寸不符的报告', asyn
   expect(result[0]).toBe(true);
   expect(result[1]).toEqual(['缺少原版截图 frame.png', '截图尺寸或格式与报告不符：frame.png']);
 });
+
+test('实机时间轴等待旧任务结束后只显示最新请求，并校验回执', async ({ page }) => {
+  await page.goto('/');
+  await page.setInputFiles('#zipInput', fixture);
+  const song = new JSZip();
+  song.file('manifest.json', JSON.stringify({ title: '时间轴测试', scoreFileName: 'score.json' }));
+  song.file('score.json', JSON.stringify({ NoteList: [{ id: 1, ticks: 19200, category: 0, laneStart: 1, laneEnd: 2 }] }));
+  await page.setInputFiles('#atlasChartInput', {
+    name: 'clock.zip', mimeType: 'application/zip', buffer: await song.generateAsync({ type: 'nodebuffer' })
+  });
+  await expect(page.locator('#status')).toContainText('clock.zip');
+  await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    async function write(dir, name, bytes) {
+      const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+      await w.write(bytes);
+      await w.close();
+    }
+    await write(root, 'opensekai-timeline.txt', 'OpenSekai timeline v1');
+    window.showDirectoryPicker = async () => root;
+    const canvas = document.createElement('canvas');
+    canvas.width = 1920;
+    canvas.height = 1080;
+    const png = await new Promise(resolve => canvas.toBlob(resolve));
+    // Replay a response through the same file protocol as ScreenshotSession.
+    window.takeTimelineRequest = async () => {
+      for await (const dir of root.values()) {
+        if (dir.kind !== 'directory') continue;
+        for await (const f of dir.values()) {
+          if (!f.name.endsWith('.ready')) continue;
+          const req = JSON.parse(await (await (await dir.getFileHandle('request.json')).getFile()).text());
+          if (f.name !== 'shot-' + req.editorPreview.id + '.ready') throw Error('unexpected marker');
+          await dir.removeEntry(f.name);
+          window.replyTimeline = async valid => {
+            const frames = await dir.getDirectoryHandle('frames', { create: true });
+            await write(frames, 'capture.png', png);
+            await write(frames, 'report.json', JSON.stringify({
+              editorPreviewId: valid ? req.editorPreview.id : 'wrong-id', materialPackDigest: '73c7027d1512575d756b2d88cfaddb77397ba511f84d4ce93abbe6afb3fbfba3',
+              width: 1920, height: 1080, shots: [{ ok: true, kind: req.shots[0].kind, time: req.shots[0].times[0],
+                width: 1920, height: 1080, file: 'capture.png' }]
+            }));
+            await write(dir, 'request.status.json', '{"status":"done"}');
+          };
+          return req;
+        }
+      }
+    };
+  });
+  await page.click('#fileMenuBtn');
+  await page.getByRole('button', { name: '连接实机时间轴…' }).click();
+  async function take() {
+    let request;
+    await expect.poll(async () => {
+      request = await page.evaluate(() => window.takeTimelineRequest());
+      return Boolean(request);
+    }).toBe(true);
+    return request;
+  }
+  const seek = ms => page.locator('#progressRange').evaluate((slider, ms) => {
+    slider.value = ms / 1000;
+    slider.dispatchEvent(new Event('input'));
+    slider.dispatchEvent(new Event('change'));
+  }, ms);
+  expect((await take()).quitWhenDone).toBe(false);
+  await seek(350);
+  await seek(250);
+  await page.evaluate(() => window.replyTimeline(true));
+  const img = page.locator('.atlas-native-timeline-image');
+  expect((await take()).shots[0].times).toEqual([0.25]);
+  await expect(img).toHaveCount(0);
+  await page.evaluate(() => window.replyTimeline(true));
+  await expect(img).toBeVisible();
+  await seek(100);
+  expect((await take()).shots[0].times).toEqual([0.1]);
+  await page.evaluate(() => window.replyTimeline(false));
+  await expect(page.locator('#atlasSceneSettings')).toContainText('回执与当前请求不符');
+  await expect(img).toHaveCount(0);
+  await page.locator('#atlasMode').selectOption('result');
+  const finish = await take();
+  expect(finish.shots[0]).toMatchObject({ kind: 'finish', times: [0.1], finishAnimation: 'clear' });
+  await page.evaluate(() => window.replyTimeline(true));
+  await expect(page.locator('#atlasSceneSettings')).toContainText('末音符后 0.100 秒');
+  await page.click('#playPauseBtn');
+  await expect(img).toHaveCount(0);
+
+});

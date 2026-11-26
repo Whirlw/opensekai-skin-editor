@@ -35,7 +35,7 @@ const AtlasScene = (() => {
   const images = new Map(),
     builtinImages = new Map();
   let view = { left: 0, top: 0, right: W, bottom: H };
-  let draftTexture = null;
+  let draftTexture = null, movingSlot = false;
   function requestDraw() {
     if (!redraw)
       redraw = requestAnimationFrame(() => {
@@ -128,6 +128,7 @@ const AtlasScene = (() => {
           );
       fxTemplates.set(key, atlasParticleSets[(own?.templateSet ?? builtin.hitFx) - 1][key]);
     }
+    movingSlot = false;
     revision++;
     bgCache = null;
     stopSounds();
@@ -139,6 +140,7 @@ const AtlasScene = (() => {
     project = next;
     getUrl = url;
     const blobs = new Set([...next.files.values()].map(a => a.blob));
+    if (draftTexture && !blobs.has(draftTexture.blob)) draftTexture = null;
     for (const key of images.keys()) if (!blobs.has(key)) images.delete(key);
     resolve();
   }
@@ -1110,6 +1112,7 @@ const AtlasScene = (() => {
   function draw(c, width, height, now) {
     if (!project || !width || !height) return;
     syncChart();
+    AtlasNativeTimeline.observe(project, revision, now, mode, resultEvent, fakePerfect, Boolean(draftTexture) || movingSlot);
     hits = [];
     const scale = Math.min(width / W, height / H),
       ox = (width - W * scale) / 2,
@@ -1255,6 +1258,7 @@ const AtlasScene = (() => {
       !AtlasSchema.spriteFields(group.category, hit.key).includes('position')
     )
       return false;
+    movingSlot = Boolean(position);
     slots.set(hit.key, position ? { ...hit.value, position } : hit.value);
     requestDraw();
     return true;

@@ -7,22 +7,22 @@ const AtlasNativePreview = (() => {
     return [...new Set(parts.map(Number))].sort((a, b) => a - b);
   }
 
-  async function createJob(project, chart, shot, selections) {
+  async function* songFiles(chart) {
     if (!chart?.file('manifest.json')) throw new Error('实机定帧需要含 manifest.json 的 Atlas 曲包 ZIP');
-    const zip = new JSZip();
     for (const entry of Object.values(chart.files)) {
       if (entry.dir) continue;
       if (entry.name !== (entry.unsafeOriginalName ?? entry.name) ||
           entry.name.includes('\\') || entry.name.includes(':') ||
           entry.name.split('/').some(part => !part || part === '.' || part === '..'))
         throw new Error('曲包内的文件路径无效');
-      zip.file('song/' + entry.name, await entry.async('uint8array'));
+      yield [entry.name, await entry.async('uint8array')];
     }
-    const pack = await AtlasArchive.write(project);
-    zip.file('pack.zip', await pack.arrayBuffer());
-    const request = {
+  }
+
+  function request(project, shot, selections, quitWhenDone) {
+    return {
       outDir: 'frames',
-      width: 1920, height: 1080, quitWhenDone: true,
+      width: 1920, height: 1080, quitWhenDone,
       editorPreview: {
         id: crypto.randomUUID(),
         packId: project.manifest.packId,
@@ -32,7 +32,14 @@ const AtlasNativePreview = (() => {
       },
       shots: [{ ...shot, package: 'song', fps: 60, lead: 1.5 }]
     };
-    zip.file('request.json', JSON.stringify(request, null, 2));
+  }
+
+  async function createJob(project, chart, shot, selections) {
+    const spec = request(project, shot, selections, true);
+    const zip = new JSZip();
+    for await (const [name, bytes] of songFiles(chart)) zip.file('song/' + name, bytes);
+    zip.file('pack.zip', await (await AtlasArchive.write(project)).arrayBuffer());
+    zip.file('request.json', JSON.stringify(spec, null, 2));
     return zip.generateAsync({ type: 'blob', mimeType: 'application/zip' });
   }
 
@@ -107,5 +114,6 @@ const AtlasNativePreview = (() => {
     selectFrame();
     done.focus();
   }
-  return { createJob, times, openFrames, show, close };
+  const animations = { clear: 'clear', fullCombo: 'fullcombo', allPerfect: 'allperfect', lifeZero: 'finish' };
+  return { animations, request, songFiles, createJob, times, openFrames, show, close };
 })();

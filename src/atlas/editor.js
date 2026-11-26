@@ -719,7 +719,7 @@
       return;
     }
     const finish = $('atlasMode').value === 'result';
-    const animation = { clear: 'clear', fullCombo: 'fullcombo', allPerfect: 'allperfect', lifeZero: 'finish' }[$('atlasResult').value];
+    const animation = AtlasNativePreview.animations[$('atlasResult').value];
     if (finish && !animation) {
       status('这个原版截图工具支持 CLEAR、FULL COMBO、ALL PERFECT 和 LIVE FINISH 演出', true);
       return;
@@ -751,6 +751,7 @@
     if (files.length) run(async () => AtlasNativePreview.show(await AtlasNativePreview.openFrames(files)));
   };
   $('fileMenu').append(capture, button('打开实机截图目录', () => frameInput.click(), 'dropdown-item'));
+  AtlasNativeTimeline.install();
   $('playPauseBtn').addEventListener('click', AtlasNativePreview.close);
   async function downloadBlob(blob, name) {
     const link = el('a');
