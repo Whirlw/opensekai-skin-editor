@@ -1,14 +1,14 @@
 diff --git a/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs b/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs
-index de3bfee..3a4bffe 100644
+index 8cb887a..4f3b68e 100644
 --- a/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs
 +++ b/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs
-@@ -670,9 +670,12 @@ namespace OpenSekai.EditorTools.Screenshots
+@@ -673,9 +673,12 @@ namespace OpenSekai.EditorTools.Screenshots
          {
              float frame = CaptureStep(shot);
  
 +            SoloLiveController controller = null;
 +            using var trace = _request.editorPreview?.traceFrameState == true
-+                ? new RepeatFrameTrace(() => controller == null ? (long?)null : controller.CaptureTimeMs)
++                ? new RepeatFrameTrace(() => controller == null ? (long?)null : controller.CaptureTimeMs, _request.editorPreview.laneOrderProbe)
 +                : null;
              StartMotionClock(frame);
              yield return StartLive(shot, infoPage, null);
@@ -16,7 +16,7 @@ index de3bfee..3a4bffe 100644
              yield return WaitUntil(() => (controller = UnityEngine.Object.FindFirstObjectByType<SoloLiveController>()) != null, "the live controller");
  
              if (infoPage)
-@@ -741,7 +744,9 @@ namespace OpenSekai.EditorTools.Screenshots
+@@ -744,7 +747,9 @@ namespace OpenSekai.EditorTools.Screenshots
                      yield return Step(controller, next - now);
                  }
                  long captured = controller.CaptureTimeMs;
@@ -26,33 +26,43 @@ index de3bfee..3a4bffe 100644
              }
          }
  
-@@ -856,7 +861,9 @@ namespace OpenSekai.EditorTools.Screenshots
-             if (LiveMotion.CaptureScheduler == _motionClock.Scheduler)
+@@ -861,8 +866,10 @@ namespace OpenSekai.EditorTools.Screenshots
+             if (LiveMotion.CaptureScheduler == ShotScheduler)
              {
                  // Tick once after gameplay updates and before rendering the current frame.
 +                LiveMotion.TraceMotionTick?.Invoke("beforeMotion");
-                 _motionClock.Update(Time.captureDeltaTime);
+                 if (LiveMotion.CaptureScheduler == _previewClock) _previewClock.Update(Time.captureDeltaTime);
+                 else _motionClock.Update(Time.captureDeltaTime);
 +                LiveMotion.TraceMotionTick?.Invoke("afterMotion");
                  SeedParticles();
              }
              return true;
 diff --git a/Assets/Game/Editor/OpenSekai/Screenshots/ShotRequest.cs b/Assets/Game/Editor/OpenSekai/Screenshots/ShotRequest.cs
-index c046c0b..8d43945 100644
+index c046c0b..b454625 100644
 --- a/Assets/Game/Editor/OpenSekai/Screenshots/ShotRequest.cs
 +++ b/Assets/Game/Editor/OpenSekai/Screenshots/ShotRequest.cs
-@@ -31,6 +31,7 @@ namespace OpenSekai.EditorTools.Screenshots
+@@ -31,6 +31,8 @@ namespace OpenSekai.EditorTools.Screenshots
          {
              public string id;
              public string packId;
 +            public bool traceFrameState;
++            public string laneOrderProbe;
              public Dictionary<string, OpenSekai.MaterialPacks.MaterialPresetCategory> categories;
              public float noteSpeed = 6f;
              public float brightness = 1f;
 diff --git a/Assets/Game/Runtime/OpenSekai.Game/Live/LiveMotion.cs b/Assets/Game/Runtime/OpenSekai.Game/Live/LiveMotion.cs
-index cc6000a..d777916 100644
+index cc6000a..b8a5229 100644
 --- a/Assets/Game/Runtime/OpenSekai.Game/Live/LiveMotion.cs
 +++ b/Assets/Game/Runtime/OpenSekai.Game/Live/LiveMotion.cs
-@@ -6,6 +6,9 @@ namespace Sekai.Live
+@@ -1,11 +1,17 @@
+ using System;
+ using LitMotion;
++#if UNITY_EDITOR
++using UnityEngine;
++#endif
+ 
+ namespace Sekai.Live
+ {
  	internal static class LiveMotion
  	{
  #if UNITY_EDITOR

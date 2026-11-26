@@ -1,0 +1,53 @@
+diff --git a/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs b/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs
+index de3bfee..8cb887a 100644
+--- a/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs
++++ b/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs
+@@ -39,6 +39,9 @@ namespace OpenSekai.EditorTools.Screenshots
+ 
+         private static readonly ManualMotionDispatcher _motionClock = new ManualMotionDispatcher();
+ 
++        private static readonly PreviewMotionClock _previewClock = new PreviewMotionClock();
++        private IMotionScheduler ShotScheduler => _request.editorPreview == null ? _motionClock.Scheduler : _previewClock;
++
+         private ShotRequest _request;
+         private string _previewStoreRoot;
+         private string _previewDigest;
+@@ -830,18 +833,20 @@ namespace OpenSekai.EditorTools.Screenshots
+             }
+         }
+ 
+-        private static void StartMotionClock(float step)
++        private void StartMotionClock(float step)
+         {
+             Time.captureDeltaTime = step;
+-            LiveMotion.CaptureScheduler = _motionClock.Scheduler;
++            LiveMotion.CaptureScheduler = ShotScheduler;
+         }
+ 
+         internal static void StopMotionClock()
+         {
+-            if (LiveMotion.CaptureScheduler == _motionClock.Scheduler)
++            var scheduler = LiveMotion.CaptureScheduler;
++            if (scheduler == _previewClock || scheduler == _motionClock.Scheduler)
+             {
+                 LiveMotion.CaptureScheduler = null;
+-                _motionClock.Reset();
++                if (scheduler == _previewClock) _previewClock.Reset();
++                else _motionClock.Reset();
+                 _seededParticles.Clear();
+                 Time.captureDeltaTime = 0f;
+             }
+@@ -853,10 +858,11 @@ namespace OpenSekai.EditorTools.Screenshots
+             {
+                 return false;
+             }
+-            if (LiveMotion.CaptureScheduler == _motionClock.Scheduler)
++            if (LiveMotion.CaptureScheduler == ShotScheduler)
+             {
+                 // Tick once after gameplay updates and before rendering the current frame.
+-                _motionClock.Update(Time.captureDeltaTime);
++                if (LiveMotion.CaptureScheduler == _previewClock) _previewClock.Update(Time.captureDeltaTime);
++                else _motionClock.Update(Time.captureDeltaTime);
+                 SeedParticles();
+             }
+             return true;

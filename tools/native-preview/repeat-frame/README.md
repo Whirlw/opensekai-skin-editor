@@ -1,23 +1,37 @@
-# OpenSekai 同素材连续两拍
+# 9.050 秒的连续定帧复验
 
-目标是在同一次 Library Play Mode 内，连续两次请求同一份原始包、同一张谱和单时间点 9.050 秒，比较 A/B 与独立原版基准的 RGBA 和运行状态。两次之间由原版截图驱动退出打歌场景回到 Library。
+用同一份原始素材和谱面在同一次 Library Play Mode 请求四次。A、B 保留原版轨道排序，用来复验加分动画时钟。C 将分隔线绘制在判定线前，D 将判定线绘制在分隔线前。C、D 只用于查明覆盖关系。
+
+## 已有实拍
+
+上一轮第一拍的 1920 × 1080 RGBA 与独立基准完全相同。第二拍在加分区有 2,634 个像素不同，在轨道区有 2,749 个像素不同，其他区域及 Alpha 均相同。两拍均在 9000 ms 依次加 4785、4784 分。A 在当帧首次手动推进时已到达加分动画的 0.700 秒终点。B 在 9050 ms 时仅推进至 0.067 秒。
+
+OpenSekai 的 ScreenshotDriver 在定帧之间复用 ManualMotionDispatcher。工程锁定的 LitMotion 2.0.2（0b4c588）在 GetOrCreateRunner 时将前次时间初始化为零。Reset 清零时间和动画存储，保留 runners 字典。第二局中，已有 runner 在命中之前已经接收空更新。候选修正按 LitMotion 的值、选项和适配器类型复用存储，在每局首次调度对应类型后才将该 runner 接入截图时钟。这样可重现独立基准的首次推进，且无需逐次向 MotionManager 注册新存储。
+
+LaneView.Setup 设置的底板、分隔线、判定线在两拍中的精灵、世界矩阵、颜色、启用状态与排序均一致。分隔线与判定线同为排序值 −100。色差集中于两层图案的交叉处。复验会单独提高其中一层的排序值，并记录实际值。
 
 ## 在原版机运行
 
-1. 使用上次联调的 OpenSekai `d0924f7` 工程、Unity 6000.6.7f1 和相同的 OpenGL Core / llvmpipe 设置。沿用上次的 `opensekai-editor-preview.patch` 和 `PackEditorTimeline.cs`。干净工作副本可从交接包 `setup/` 取得这两个文件。
-2. 在 OpenSekai 工程根目录运行 `git apply --check /path/to/trace.patch`，再运行 `git apply /path/to/trace.patch`。复制 `RepeatFrameTrace.cs` 到 `Assets/Game/Editor/OpenSekai/Screenshots/`，和 `PackEditorTimeline.cs` 放在一起，等待编译。
-3. 进入 Library 的 Play Mode，选择 **OpenSekai → Screenshots → Connect Pack Editor** 指向一个专用空目录。让 Unity 保持运行。
-4. 在解压后的交接包目录运行以下命令。Python 需已安装 Pillow，输出目录使用一个新路径。
+1. 使用上轮相同的 d0924f7、Unity 6000.6.7f1、OpenGL Core / llvmpipe 和独立工作副本。以已装基础预览补丁、未装旧 trace 的状态开始。干净的 d0924f7 可先应用包内 setup/opensekai-editor-preview.patch。
+2. 在该工作副本根目录按下面次序安装。KIT 指向本包解压后的绝对路径。上轮诊断的 UnityEngine 引用修正已合并。
 
 ```sh
-python repeat_frame.py --bridge /path/to/exchange --out /path/to/results
+git apply --check "$KIT/capture-clock.patch" && git apply "$KIT/capture-clock.patch"
+git apply --check "$KIT/trace.patch" && git apply "$KIT/trace.patch"
+cp "$KIT/setup/PackEditorTimeline.cs" "$KIT/PreviewMotionClock.cs" "$KIT/RepeatFrameTrace.cs" Assets/Game/Editor/OpenSekai/Screenshots/
 ```
 
-脚本只写入一次曲包和资源包。两次请求共用该副本，使用不同的任务 ID。先收到 A 的终态回执、截图与状态记录，再发布 B。任何中断都会保留交换目录并输出其路径。运行成功后请返回整个输出目录，包括 A、B 的 PNG、请求、回执、`trace.json` 和根目录的 `comparison.json`。
+3. 编译完成后进入 Library 的 Play Mode，选择 **OpenSekai → Screenshots → Connect Pack Editor**，指向专用空交换目录。安装补丁后从首次请求开始记录，在四次请求之间保持此次 Play Mode。
+4. 使用安装了 Pillow 的 Python 运行以下命令。输出目录使用新路径。
 
-## 阅读结果
+```sh
+python "$KIT/repeat_frame.py" --bridge /path/to/exchange --out /path/to/results --lane-orders
+```
 
-- `A_vs_reference`、`B_vs_reference` 对应包内新进程原始素材单帧基准。`A_vs_B` 检查连续两局能否重现相同像素。逐像素比较包含 Alpha，并单列加分区、轨道区及上述区域以外的差异数。两张恰好相同仍可能与独立基准不同。
-- `hit` 记录原版传给加分动画的增量、Unity 帧号和实际音乐毫秒；`beforeMotion`、`afterMotion` 标出首次加分之后手动时钟每次推进的位置；`animation` 记录回调的 elapsed 和实际 x 坐标。`sample` 与截图在同一帧，记录加分根节点变换和字形渲染器。比较事件顺序时脚本以各自截图帧为零点。
-- `laneSetup` 在原版写入轨道底板、分隔线和判定线之后取样；`sample.lane` 保存截图帧的对应状态。可核对精灵、颜色、变换、材质、渲染队列与排序层。若记录一致而像素仍不同，应继续核对遮挡、相机或实际渲染顺序。单凭差异图不能确认这些因素中的哪一项是原因。
-- 这次只测 Unity 收到任务到完成回执的过程。源码中的诊断回调只在 Editor 编译，只有请求显式设置 `editorPreview.traceFrameState` 才收集状态。本轮用相同输入诊断复现性，不直接测量编辑器拖动时间轴的延迟。
+请回传完整 results。脚本保留 A–D 的请求、回执、截图和 trace，比较解码后包括 Alpha 的四个通道。comparison.json 记录每次从请求发布到收到回执的时间。中断时保留交换目录供检查。
+
+## 验收
+
+- 先看 A_vs_reference 和 B_vs_reference 的 scoreRegion，二者都应为零。scoreTraceDifferencesVsCold 对 A、B 均应为空，表示加分事件、时钟推进、截帧时字形和根节点与上一轮 A 相同。独立基准是 reference-base，prior-warm 是上轮真实第二拍。
+- 分别查看 C_vs_reference、D_vs_reference、C_vs_priorB 和 D_vs_priorB 的 laneRegion。如果两种强制排序各自逐像素复现一种已有轨道画面，再检查 C_vs_D 的 outsideRegions、scoreRegion 和 alphaDifferences 均为零。若与任一版本仍有差异，可用 Unity Frame Debugger 查看图像坐标 (959, 850) 附近相机的透明绘制事件，记录首个造成颜色分叉的 draw call 与材质。
+- A、B 均与独立基准的全图 differentPixels 为零时，才判定本素材在此时间点通过连续两拍。C、D 的排序只在诊断请求期间生效。资源包改色、撤销、重做及结算演出的验收仍使用各自的实机基准。

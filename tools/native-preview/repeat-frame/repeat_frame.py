@@ -85,6 +85,27 @@ def capture(session, request, output, digest, timeout):
     return seconds
 
 
+def compare_lane_orders(output, fixture, play_session):
+    name = "live_009.050s.png"
+    baselines = {"reference": fixture / "reference-base" / name, "priorB": fixture / "prior-warm" / name}
+    result = {}
+    for key, top in (("C", "dividers"), ("D", "judgeLine")):
+        trace = read(output / key / "trace.json")
+        if trace["playSession"] != play_session:
+            raise ValueError(f"{key} was taken in a different Play Mode session")
+        state = trace_sections(trace)
+        other = "judgeLine" if top == "dividers" else "dividers"
+        if not state["laneSetup"]:
+            raise ValueError(f"{key} lacks lane setup evidence")
+        for lane in [*state["laneSetup"], state["lane"]]:
+            if lane[top]["sortingOrder"] != -99 or lane[other]["sortingOrder"] != -100:
+                raise ValueError(f"{key} did not apply the requested sorting order")
+        for label, frame in baselines.items():
+            result[f"{key}_vs_{label}"] = difference(output / key / name, frame)
+    result["C_vs_D"] = difference(output / "C" / name, output / "D" / name)
+    return result
+
+
 def compare(output, reference):
     name = "live_009.050s.png"
     a, b = [output / key for key in ("A", "B")]
@@ -106,6 +127,8 @@ def main():
     parser.add_argument("--bridge", type=Path, required=True, help="connected Unity exchange folder")
     parser.add_argument("--out", type=Path, required=True, help="new result directory")
     parser.add_argument("--fixture", type=Path, default=Path(__file__).resolve().parent)
+    parser.add_argument("--lane-orders", action="store_true",
+                        help="also capture C with dividers in front and D with the judge line in front")
     parser.add_argument("--timeout", type=float, default=600, help="seconds per shot")
     args = parser.parse_args()
     if (args.bridge / "opensekai-timeline.txt").read_text(encoding="utf-8-sig").strip() != "OpenSekai timeline v1":
@@ -124,13 +147,27 @@ def main():
     shutil.copytree(job / "song", session / "song")
     shutil.copyfile(job / "pack.zip", session / "pack.zip")
     elapsed = {}
-    for key in ("A", "B"):
-        if key == "B":
+    probes = {"A": None, "B": None}
+    if args.lane_orders:
+        probes.update(C="dividers", D="judgeLine")
+    for key, probe in probes.items():
+        if probe is not None:
+            request["editorPreview"]["laneOrderProbe"] = probe
+        if key != "A":
             (session / "request.status.json").unlink()
             shutil.rmtree(session / "frames")
         elapsed[key] = capture(session, request, args.out / key, digest, args.timeout)
         print(f"{key} captured in {elapsed[key]:.1f}s", flush=True)
     summary = compare(args.out, reference)
+    if args.lane_orders:
+        summary["laneOrderProbes"] = compare_lane_orders(args.out, args.fixture, summary["playSession"])
+        cold = trace_sections(read(args.fixture / "prior-cold" / "trace.json"))
+        summary["scoreTraceDifferencesVsCold"] = {}
+        for key in probes:
+            state = trace_sections(read(args.out / key / "trace.json"))
+            summary["scoreTraceDifferencesVsCold"][key] = [
+                field for field in ("motion", "scoreWorld", "glyphs") if state[field] != cold[field]
+            ]
     summary.update(packSha256=hashlib.sha256((session / "pack.zip").read_bytes()).hexdigest(),
                    publishToReceiptSeconds=elapsed)
     save(args.out / "comparison.json", summary)

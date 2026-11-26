@@ -17,13 +17,19 @@ namespace OpenSekai.EditorTools.Screenshots
         private readonly List<object> events = new List<object>();
         private SpriteRenderer laneBase, divider, judge;
         private Transform scoreRoot;
+        private readonly string laneOrderProbe;
+        private SpriteRenderer raised;
+        private int originalOrder;
 
         [InitializeOnEnterPlayMode]
         private static void EnterPlay(EnterPlayModeOptions options) => playSession = Guid.NewGuid().ToString("N");
 
-        internal RepeatFrameTrace(Func<long?> musicTime)
+        internal RepeatFrameTrace(Func<long?> musicTime, string laneOrderProbe)
         {
+            if (laneOrderProbe != null && laneOrderProbe != "dividers" && laneOrderProbe != "judgeLine")
+                throw new ArgumentException("Unknown lane order probe: " + laneOrderProbe);
             this.musicTime = musicTime;
+            this.laneOrderProbe = laneOrderProbe;
             LiveMotion.TraceScore += Score;
             LiveMotion.TraceLane += Lane;
             LiveMotion.TraceMotionTick += Tick;
@@ -31,6 +37,7 @@ namespace OpenSekai.EditorTools.Screenshots
 
         public void Dispose()
         {
+            RestoreLaneOrder();
             LiveMotion.TraceScore -= Score;
             LiveMotion.TraceLane -= Lane;
             LiveMotion.TraceMotionTick -= Tick;
@@ -82,10 +89,26 @@ namespace OpenSekai.EditorTools.Screenshots
 
         private void Lane(SpriteRenderer laneBase, SpriteRenderer divider, SpriteRenderer judge)
         {
+            RestoreLaneOrder();
             this.laneBase = laneBase;
             this.divider = divider;
             this.judge = judge;
+            if (laneOrderProbe != null)
+            {
+                if (divider == null || judge == null || divider.sortingLayerID != judge.sortingLayerID ||
+                    divider.sortingOrder != judge.sortingOrder)
+                    throw new InvalidOperationException("The lane renderers do not share a sorting order.");
+                raised = laneOrderProbe == "dividers" ? divider : judge;
+                originalOrder = raised.sortingOrder;
+                raised.sortingOrder = originalOrder + 1;
+            }
             Record("laneSetup", LaneState());
+        }
+
+        private void RestoreLaneOrder()
+        {
+            if (raised != null) raised.sortingOrder = originalOrder;
+            raised = null;
         }
 
         internal void Sample()
