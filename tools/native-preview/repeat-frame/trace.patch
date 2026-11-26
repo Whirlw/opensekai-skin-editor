@@ -1,0 +1,102 @@
+diff --git a/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs b/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs
+index de3bfee..3a4bffe 100644
+--- a/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs
++++ b/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs
+@@ -670,9 +670,12 @@ namespace OpenSekai.EditorTools.Screenshots
+         {
+             float frame = CaptureStep(shot);
+ 
++            SoloLiveController controller = null;
++            using var trace = _request.editorPreview?.traceFrameState == true
++                ? new RepeatFrameTrace(() => controller == null ? (long?)null : controller.CaptureTimeMs)
++                : null;
+             StartMotionClock(frame);
+             yield return StartLive(shot, infoPage, null);
+-            SoloLiveController controller = null;
+             yield return WaitUntil(() => (controller = UnityEngine.Object.FindFirstObjectByType<SoloLiveController>()) != null, "the live controller");
+ 
+             if (infoPage)
+@@ -741,7 +744,9 @@ namespace OpenSekai.EditorTools.Screenshots
+                     yield return Step(controller, next - now);
+                 }
+                 long captured = controller.CaptureTimeMs;
++                trace?.Sample();
+                 CaptureFrame(shot, FileStem(shot, (float)seconds), "music " + (captured / 1000d).ToString("0.000") + "s", note, captured / 1000f);
++                trace?.Save(_request);
+             }
+         }
+ 
+@@ -856,7 +861,9 @@ namespace OpenSekai.EditorTools.Screenshots
+             if (LiveMotion.CaptureScheduler == _motionClock.Scheduler)
+             {
+                 // Tick once after gameplay updates and before rendering the current frame.
++                LiveMotion.TraceMotionTick?.Invoke("beforeMotion");
+                 _motionClock.Update(Time.captureDeltaTime);
++                LiveMotion.TraceMotionTick?.Invoke("afterMotion");
+                 SeedParticles();
+             }
+             return true;
+diff --git a/Assets/Game/Editor/OpenSekai/Screenshots/ShotRequest.cs b/Assets/Game/Editor/OpenSekai/Screenshots/ShotRequest.cs
+index c046c0b..8d43945 100644
+--- a/Assets/Game/Editor/OpenSekai/Screenshots/ShotRequest.cs
++++ b/Assets/Game/Editor/OpenSekai/Screenshots/ShotRequest.cs
+@@ -31,6 +31,7 @@ namespace OpenSekai.EditorTools.Screenshots
+         {
+             public string id;
+             public string packId;
++            public bool traceFrameState;
+             public Dictionary<string, OpenSekai.MaterialPacks.MaterialPresetCategory> categories;
+             public float noteSpeed = 6f;
+             public float brightness = 1f;
+diff --git a/Assets/Game/Runtime/OpenSekai.Game/Live/LiveMotion.cs b/Assets/Game/Runtime/OpenSekai.Game/Live/LiveMotion.cs
+index cc6000a..d777916 100644
+--- a/Assets/Game/Runtime/OpenSekai.Game/Live/LiveMotion.cs
++++ b/Assets/Game/Runtime/OpenSekai.Game/Live/LiveMotion.cs
+@@ -6,6 +6,9 @@ namespace Sekai.Live
+ 	internal static class LiveMotion
+ 	{
+ #if UNITY_EDITOR
++		internal static Action<string> TraceMotionTick;
++		internal static Action<string, Transform, int, float> TraceScore;
++		internal static Action<SpriteRenderer, SpriteRenderer, SpriteRenderer> TraceLane;
+ 		// Installed by the screenshot driver before it loads a live scene.
+ 		internal static IMotionScheduler CaptureScheduler { get; set; }
+ #endif
+diff --git a/Assets/Game/Runtime/OpenSekai.Game/Live/View/LaneView.cs b/Assets/Game/Runtime/OpenSekai.Game/Live/View/LaneView.cs
+index ee7c547..b813991 100644
+--- a/Assets/Game/Runtime/OpenSekai.Game/Live/View/LaneView.cs
++++ b/Assets/Game/Runtime/OpenSekai.Game/Live/View/LaneView.cs
+@@ -31,6 +31,9 @@ namespace Sekai
+ 			Apply(defaultLaneBase, ref _baseBaseline, MaterialLaneSlots.BASE, liveSetting.LaneTransparent, skin);
+ 			Apply(defaultLaneLine, ref _dividerBaseline, MaterialLaneSlots.DIVIDERS, LiveConfig.JudgeLineAlpha, skin);
+ 			Apply(defaultJudgeLine, ref _judgeBaseline, MaterialLaneSlots.JUDGE_LINE, LiveConfig.JudgeLineAlpha, skin);
++#if UNITY_EDITOR
++			LiveMotion.TraceLane?.Invoke(defaultLaneBase, defaultLaneLine, defaultJudgeLine);
++#endif
+ 		}
+ 
+ 		private static void Apply(SpriteRenderer renderer, ref SpriteRendererBaseline baseline, string slot,
+diff --git a/Assets/Game/Runtime/OpenSekai.Game/Live/View/ScoreView.cs b/Assets/Game/Runtime/OpenSekai.Game/Live/View/ScoreView.cs
+index be81fa1..71a7442 100644
+--- a/Assets/Game/Runtime/OpenSekai.Game/Live/View/ScoreView.cs
++++ b/Assets/Game/Runtime/OpenSekai.Game/Live/View/ScoreView.cs
+@@ -197,6 +197,9 @@ namespace Sekai
+ 
+ 			if (addScore > 0 && addScoreRoot != null)
+ 			{
++#if UNITY_EDITOR
++				LiveMotion.TraceScore?.Invoke("hit", addScoreRoot, addScore, 0f);
++#endif
+ 				PlayAddScoreAnimation();
+ 				if (addScoreNumber != null)
+ 				{
+@@ -246,6 +249,9 @@ namespace Sekai
+ 					position.x = Mathf.LerpUnclamped(-0.5f, 0f, progress);
+ 					addScoreRoot.localPosition = position;
+ 					UpdateAddNumberAlpha(progress);
++#if UNITY_EDITOR
++					LiveMotion.TraceScore?.Invoke("animation", addScoreRoot, 0, elapsed);
++#endif
+ 				});
+ 		}
+ 
