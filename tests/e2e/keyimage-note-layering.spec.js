@@ -24,7 +24,7 @@ test('KeysUnderNotes 开启时长条身体与 Note 一起绘制在 KeyImage 之�
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof drawFrame === 'function' &&
       typeof markStartupBeatmapReady === 'function' &&

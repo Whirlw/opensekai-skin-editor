@@ -21,7 +21,7 @@ async function boot(page, skinPath = SKIN) {
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof exportSkin === 'function' &&
       typeof readTextureProjectFromArchive === 'function'
@@ -45,7 +45,7 @@ async function bootDefaultSkin(page) {
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(() => typeof textureImageEditorUi !== 'undefined');
   await page.setInputFiles('#oszInput', BEATMAP);
   await page.waitForFunction(() => isStartupBeatmapReady(), null, { timeout: 60000 });

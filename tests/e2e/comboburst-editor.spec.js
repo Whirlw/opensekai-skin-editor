@@ -93,7 +93,7 @@ async function importWorkspace(page, skinPath) {
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof openComboburstGroupEditor === 'function' &&
       typeof applyComboburstGroupFrames === 'function'
@@ -210,7 +210,7 @@ test('连击提示图贴图项与两个参数项直接显示游戏内总开关�
 });
 
 test('主画布左右连击图以对应舞台边缘为锚点，右侧不会按整图宽度向内偏移', async ({ page }) => {
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(() => typeof getComboburstHorizontalPosition === 'function');
 
   expect(await page.evaluate(() => {
@@ -341,7 +341,7 @@ test('默认皮肤工作区把内置图作为显式素材载入多图编辑器�
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(() => typeof openComboburstGroupEditor === 'function');
   await page.setInputFiles('#oszInput', beatmapPath);
   await page.waitForFunction(() => isStartupBeatmapReady(), null, { timeout: 60000 });

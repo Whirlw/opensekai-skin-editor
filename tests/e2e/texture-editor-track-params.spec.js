@@ -5,7 +5,7 @@ const ROOT = path.resolve(__dirname, '../..');
 const MINIMAL_BEATMAP = path.join(ROOT, 'samples', 'beatmaps', 'minimal-4k.osu');
 
 async function boot(page) {
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof triggerTextureUpload === 'function' && typeof userReplacedTextures !== 'undefined',
     null,

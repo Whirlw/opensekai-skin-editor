@@ -5,7 +5,7 @@ const ROOT = path.resolve(__dirname, '../..');
 const MINIMAL_BEATMAP = path.join(ROOT, 'samples', 'beatmaps', 'minimal-4k.osu');
 
 test('顶部菜单按文件、难度与操作、其他分组，判定演示位于播放栏', async ({ page }) => {
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof performSkinRedo === 'function' && typeof startFromDefaultSkin === 'function'
   );
@@ -68,7 +68,7 @@ test('顶部菜单按文件、难度与操作、其他分组，判定演示位�
 });
 
 test('从默认皮肤开始会清空当前皮肤并恢复可编辑默认工作区', async ({ page }) => {
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(() => typeof startFromDefaultSkin === 'function');
 
   await page.evaluate(() => {

@@ -1,3 +1,4 @@
+const isAtlasEditor = document.documentElement.dataset.editor === 'atlas';
 // ============================================================================
 // state.js - 全局状态、DOM 引用、动画时钟与共享常量
 // 依赖：core/stage-layout.js

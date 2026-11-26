@@ -12,9 +12,12 @@
                 // 特效动画时钟：播放时前进、暂停时冻结（见 config.js updateEffectAnimClock）
                 updateEffectAnimClock();
                 if (canvas && canvas.clientWidth > 0 && canvas.clientHeight > 0) {
-                    if (canvas.width !== canvas.clientWidth || canvas.height !== canvas.clientHeight) {
-                        canvas.width = canvas.clientWidth;
-                        canvas.height = canvas.clientHeight;
+                    const density = isAtlasEditor ? window.devicePixelRatio || 1 : 1;
+                    const width = Math.round(canvas.clientWidth * density);
+                    const height = Math.round(canvas.clientHeight * density);
+                    if (canvas.width !== width || canvas.height !== height) {
+                        canvas.width = width;
+                        canvas.height = height;
                     }
                 }
                 ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -36,6 +39,11 @@
                         updateTimeLabels(playbackTime, totalDuration);
                         updateProgressFill(playbackTime, totalDuration);
                     }
+                }
+
+                if (isAtlasEditor) {
+                    window.AtlasScene?.draw(ctx, canvas.width, canvas.height, currentTime);
+                    return;
                 }
 
                 // ---- 背景渲染、淡入淡出过渡动画与背景暗化 ----

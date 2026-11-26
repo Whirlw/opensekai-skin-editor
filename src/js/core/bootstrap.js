@@ -12,4 +12,4 @@ window.APP_INFO = Object.freeze({
     license: 'MIT'
 });
 
-void primeDefaultSkin();
+if (!isAtlasEditor) void primeDefaultSkin();

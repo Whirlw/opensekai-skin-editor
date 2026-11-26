@@ -4,7 +4,7 @@ test('背景暗化不会改变舞台左右侧图的亮度', async ({ page }) => 
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof drawFrame === 'function' &&
       typeof markStartupBeatmapReady === 'function' &&

@@ -255,6 +255,8 @@ test('Electron 桌面端视频转码鉴权与切难度中止转码正常', async
       env
     });
     const page = await app.firstWindow();
+    await page.click('#otherMenuBtn');
+    await page.locator('#otherMenu').getByRole('link', { name: 'osu!mania 编辑器' }).click();
     await page.waitForFunction(() => (
       window.skinEditorDesktop &&
       typeof window.skinEditorDesktop.getVideoTranscodeToken === 'function' &&

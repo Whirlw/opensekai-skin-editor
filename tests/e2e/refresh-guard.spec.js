@@ -6,7 +6,7 @@ const SKIN = path.join(ROOT, 'samples', 'skins', 'Kumakalerki.osk');
 const REFRESH_WARNING = '刷新之后所有的未导出改动将全部丢失，是否继续刷新？';
 
 async function boot(page) {
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(() => (
     typeof isStartupSkinReady === 'function' &&
     typeof initSkinEditorShortcutsUI === 'function'

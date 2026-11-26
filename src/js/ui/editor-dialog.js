@@ -96,7 +96,7 @@
             syncSkinEditingAvailabilityUI();
             modal.classList.add('active');
             bringFloatingWindowToFront('skin-editor');
-            if (!isSkinEditingWorkspaceReady()) return true;
+            if (isAtlasEditor || !isSkinEditingWorkspaceReady()) return true;
             updateSkinEditorKeyPills();
             renderSkinEditorParams();
             return true;

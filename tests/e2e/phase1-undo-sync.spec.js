@@ -11,7 +11,7 @@ async function boot(page, skinPath = SKIN) {
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof textureImageEditorUi !== 'undefined' && typeof performSkinUndo === 'function',
     null,
@@ -72,7 +72,7 @@ test('ColourBarline 拖动与透明度调整支持 Ctrl+Z 撤回至拖动前初�
 });
 
 test('createTexturePixelBoundaryStrokeCanvas 在宽度超过 32767px 时不发生 Int16 溢出', async ({ page }) => {
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(() => typeof createTexturePixelBoundaryStrokeCanvas === 'function');
 
   const result = await page.evaluate(() => {

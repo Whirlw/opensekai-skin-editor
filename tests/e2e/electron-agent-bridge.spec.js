@@ -55,6 +55,8 @@ test('Electron Agent Bridge exposes the live renderer session over loopback', as
       env
     });
     const page = await app.firstWindow();
+    await page.click('#otherMenuBtn');
+    await page.locator('#otherMenu').getByRole('link', { name: 'osu!mania 编辑器' }).click();
     await page.waitForFunction(() => window.skinAgentSession);
     await page.setInputFiles('#oszInput', MINIMAL_BEATMAP);
     await page.waitForFunction(

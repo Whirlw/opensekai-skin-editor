@@ -139,7 +139,7 @@ async function boot(page) {
     if (/Failed to load resource|net::ERR_(CONNECTION|ABORTED|EMPTY|NETWORK)/i.test(text)) return;
     errors.push('console: ' + text);
   });
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof drawFrame === 'function' && typeof focusParameter === 'function',
     null,

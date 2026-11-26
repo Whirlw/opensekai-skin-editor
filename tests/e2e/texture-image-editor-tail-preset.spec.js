@@ -12,7 +12,7 @@ async function boot(page, skinPath = SKIN) {
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof textureImageEditorUi !== 'undefined' && typeof triggerTextureUpload === 'function',
     null,

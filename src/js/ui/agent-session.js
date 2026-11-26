@@ -506,7 +506,7 @@
             }
 
             function installBridge() {
-                if (bridgeInstalled ||
+                if (isAtlasEditor || bridgeInstalled ||
                     !window.skinEditorAgentBridge ||
                     typeof window.skinEditorAgentBridge.onRequest !== 'function') {
                     return;

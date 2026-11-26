@@ -245,7 +245,7 @@ function captureErrors(page) {
 }
 
 async function boot(page) {
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof drawFrame === 'function' &&
       typeof parseStoryboardEvents === 'function' &&

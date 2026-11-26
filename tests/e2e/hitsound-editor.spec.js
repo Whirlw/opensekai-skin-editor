@@ -87,7 +87,7 @@ async function importWorkspace(page) {
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof renderHitsoundEditor === 'function' &&
       typeof replaceSkinHitsound === 'function'
@@ -114,7 +114,7 @@ async function importDefaultWorkspace(page) {
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof renderHitsoundEditor === 'function' &&
       typeof ensureDefaultSkinHitsoundsLoaded === 'function'

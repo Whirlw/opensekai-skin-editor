@@ -10,7 +10,7 @@ test('bojii skin hold note body end aligns with tail top at its 2:1 head-to-tail
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   page.on('console', (m) => console.log('BROWSER:', m.text()));
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof drawFrame === 'function' && typeof isSkinLoading !== 'undefined',
     null,

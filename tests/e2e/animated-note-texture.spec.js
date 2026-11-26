@@ -28,7 +28,7 @@ test('note 动态贴图在画布中按序列帧播放', async ({ page }) => {
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(e.message));
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(() => typeof drawFrame === 'function', null, { timeout: 30000 });
 
   await REGISTER_ANIMATED_TEXTURE(page, 'mania-note1', ['#ff0000', '#00ff00']);
@@ -76,7 +76,7 @@ test('note 动态贴图相位跟随音符 startTime', async ({ page }) => {
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(e.message));
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(() => typeof drawFrame === 'function', null, { timeout: 30000 });
 
   const colors = Array.from({ length: 10 }, (_, i) => {
@@ -148,7 +148,7 @@ test('4K 逐轨动画贴图回退读取 mania-note2 的完整序列帧', async (
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(e.message));
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(() => typeof drawFrame === 'function', null, { timeout: 30000 });
 
   await REGISTER_ANIMATED_TEXTURE(page, 'mania-note2', ['#0000ff', '#ffff00', '#00ffff']);

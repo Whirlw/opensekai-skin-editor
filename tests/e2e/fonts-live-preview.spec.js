@@ -6,7 +6,7 @@ const SKIN = path.join(ROOT, 'samples', 'skins', 'Kumakalerki.osk');
 const BEATMAP = path.join(ROOT, 'samples', 'beatmaps', 'minimal-4k.osu');
 
 async function openFontsEditor(page) {
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(() => typeof drawFrame === 'function', null, { timeout: 30000 });
   await page.setInputFiles('#oskInput', SKIN);
   await page.waitForFunction(() => isSkinLoading === false, null, { timeout: 60000 });

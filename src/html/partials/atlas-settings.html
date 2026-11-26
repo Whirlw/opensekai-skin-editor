@@ -1,0 +1,22 @@
+<div id="workspace" hidden>
+    <div class="skin-editor-tabs" role="tablist" aria-label="资源包设置">
+        <button class="tab-btn active" role="tab" aria-selected="true" data-atlas-tab="slotPanel">资源组与槽位</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-atlas-tab="assetPanel">素材库</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-atlas-tab="packPanel">资源包</button>
+    </div>
+    <div class="atlas-panel" id="slotPanel" role="tabpanel">
+        <div class="atlas-row"><label for="groups">资源组</label><select id="groups"></select><button class="btn" id="addGroup" aria-label="添加资源组">＋</button><button class="btn" id="groupSettings">编辑组</button></div>
+        <div class="atlas-row"><label for="slotChoice">槽位 / 图层</label><select id="slotChoice"></select><button class="btn" id="addSlot" aria-label="添加槽位或图层">＋</button></div>
+        <input id="slotFilter" type="search" aria-label="筛选槽位或图层" placeholder="搜索槽位或素材名" hidden>
+        <div id="slotProperties"></div>
+    </div>
+    <div class="atlas-panel" id="assetPanel" role="tabpanel" hidden>
+        <div class="atlas-row"><b>包内素材 <small id="fileCount"></small></b><button class="btn" id="addFiles">＋ 添加素材</button></div>
+        <div id="files"></div><div id="assetProperties"></div>
+    </div>
+    <div class="atlas-panel" id="packPanel" role="tabpanel" hidden>
+        <div class="atlas-row"><button class="btn" id="settings">资源包设置</button><button class="btn" id="manifest">编辑 pack.json</button></div>
+        <div class="atlas-row"><button class="btn" id="newPack">新建资源包</button><a href="mania.html">osu!mania 编辑器</a></div>
+    </div>
+    <div id="atlasInspector"><div id="properties"></div><details id="assetDetail"><summary>单项素材预览</summary><div id="visual"></div><strong id="previewName"></strong><code id="previewPath"></code><small id="mediaInfo"></small></details></div>
+</div>

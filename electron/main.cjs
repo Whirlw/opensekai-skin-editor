@@ -326,7 +326,7 @@ async function createMainWindow() {
     autoHideMenuBar: true,
     backgroundColor: '#1b1622',
     icon: iconPath,
-    title: 'osu!mania 可视化皮肤编辑器',
+    title: 'OpenSekai Atlas 资源包编辑器',
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -384,7 +384,7 @@ if (!hasSingleInstanceLock) {
   });
 
   app.whenReady().then(async () => {
-    app.setAppUserModelId('com.osumania.skineditor');
+    app.setAppUserModelId('org.opensekai.atlas.editor');
     Menu.setApplicationMenu(null);
     session.defaultSession.on('will-download', (_event, item) => {
       item.setSaveDialogOptions({

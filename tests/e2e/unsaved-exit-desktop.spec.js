@@ -18,6 +18,8 @@ async function launchApp() {
     env
   });
   const page = await app.firstWindow();
+  await page.click('#otherMenuBtn');
+    await page.locator('#otherMenu').getByRole('link', { name: 'osu!mania 编辑器' }).click();
   await page.waitForFunction(() => (
     window.skinEditorDesktop &&
     window.skinWorkspaceRevision &&

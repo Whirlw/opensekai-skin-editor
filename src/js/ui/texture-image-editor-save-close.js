@@ -280,6 +280,13 @@
             if (!framesToSave || framesToSave.length === 0 || !framesToSave[0]) {
                 throw new Error('无法生成要保存的贴图');
             }
+            if (isAtlasEditor && state.selected.librarySource?.atlasBlob) {
+                const savedTab = getActiveTab();
+                await window.AtlasWorkspace.saveTexture(state.selected.librarySource, framesToSave[0]);
+                removeTab(savedTab.id, { restorePreview: false });
+                if (!tabs.some(tab => tab.kind === 'texture')) finalizeEditorClose({ restoreSnapshot: false });
+                return true;
+            }
             state.previewFrames = framesToSave;
             const savePlan = await resolveTextureEditSavePlan(state.selected, options);
             if (!savePlan) return false;

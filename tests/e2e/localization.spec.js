@@ -40,7 +40,7 @@ async function collectVisibleHan(page) {
 
 test.describe('Chinese and English interface', () => {
   test('switches language immediately and restores the preference after reload', async ({ page }) => {
-    await page.goto('/index.html');
+    await page.goto('/mania.html');
 
     await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
     await expect(page).toHaveTitle('osu!mania 皮肤编辑器 | 可视化皮肤制作与预览');
@@ -77,7 +77,7 @@ test.describe('Chinese and English interface', () => {
     await page.addInitScript(() => {
       localStorage.setItem('osu-mania-skin-editor.language', 'en');
     });
-    await page.goto('/index.html');
+    await page.goto('/mania.html');
     await page.waitForFunction(() => window.I18n && window.I18n.getLanguage() === 'en');
     await expect(page.locator('#openSkinEditorBtn')).toContainText('Detailed settings');
     await expect(page.getByText('Percy-style LN', { exact: true })).toHaveCount(1);
@@ -91,7 +91,7 @@ test.describe('Chinese and English interface', () => {
     await page.addInitScript(() => {
       localStorage.setItem('osu-mania-skin-editor.language', 'en');
     });
-    await page.goto('/index.html');
+    await page.goto('/mania.html');
     await page.waitForFunction(() => window.I18n && window.I18n.getLanguage() === 'en');
 
     const result = await page.evaluate(async () => {
@@ -144,7 +144,7 @@ test.describe('Chinese and English interface', () => {
     await page.addInitScript(() => {
       localStorage.setItem('osu-mania-skin-editor.language', 'en');
     });
-    await page.goto('/index.html');
+    await page.goto('/mania.html');
     await page.setInputFiles('#oszInput', BEATMAP);
     await page.waitForFunction(() => isStartupBeatmapReady() && beatmaps.length > 0, null, { timeout: 60000 });
     await page.setInputFiles('#oskInput', SKIN);
@@ -171,7 +171,7 @@ test.describe('Chinese and English interface', () => {
     await page.addInitScript(() => {
       localStorage.setItem('osu-mania-skin-editor.language', 'en');
     });
-    await page.goto('/index.html');
+    await page.goto('/mania.html');
     await page.setInputFiles('#oskInput', SKIN);
     await page.waitForFunction(() => isStartupSkinReady(), null, { timeout: 60000 });
     await page.setInputFiles('#oszInput', BEATMAP);
@@ -205,7 +205,7 @@ test.describe('Chinese and English interface', () => {
     await page.addInitScript(() => {
       localStorage.setItem('osu-mania-skin-editor.language', 'en');
     });
-    await page.goto('/index.html');
+    await page.goto('/mania.html');
     await page.setInputFiles('#oszInput', BEATMAP);
     await page.waitForFunction(() => isStartupBeatmapReady() && beatmaps.length > 0, null, { timeout: 60000 });
 
@@ -222,7 +222,7 @@ test.describe('Chinese and English interface', () => {
     await page.addInitScript(() => {
       localStorage.setItem('osu-mania-skin-editor.language', 'en');
     });
-    await page.goto('/index.html');
+    await page.goto('/mania.html');
     await page.setInputFiles('#oskInput', SKIN);
     await page.waitForFunction(() => isStartupSkinReady(), null, { timeout: 60000 });
     await page.setInputFiles('#oszInput', BEATMAP);
@@ -276,7 +276,7 @@ test.describe('Chinese and English interface', () => {
     await page.addInitScript(() => {
       localStorage.setItem('osu-mania-skin-editor.language', 'en');
     });
-    await page.goto('/index.html');
+    await page.goto('/mania.html');
     await page.setInputFiles('#oskInput', SKIN);
     await page.waitForFunction(() => isStartupSkinReady(), null, { timeout: 60000 });
     await page.setInputFiles('#oszInput', BEATMAP);

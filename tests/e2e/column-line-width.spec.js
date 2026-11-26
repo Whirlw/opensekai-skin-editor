@@ -4,7 +4,7 @@ test('ColumnLineWidth normalizes, renders, clips and mirrors correctly', async (
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
 
-  await page.goto('/');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof drawFrame === 'function' && typeof focusParameter === 'function',
     null,

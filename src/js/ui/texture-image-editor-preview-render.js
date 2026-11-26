@@ -89,7 +89,7 @@
             if (applyBtn) {
                 applyBtn.textContent = keyImageMenuAvailable
                     ? '保存当前轨道'
-                    : '保存到皮肤';
+                    : (isAtlasEditor ? '保存到资源包' : '保存到皮肤');
             }
             if (applyMenuBtn) {
                 applyMenuBtn.disabled = !keyImageMenuAvailable;

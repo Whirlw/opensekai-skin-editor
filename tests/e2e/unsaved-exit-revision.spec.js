@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test');
 
 async function boot(page) {
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(() => (
     window.skinWorkspaceRevision &&
     typeof recordSkinUndoBeforeChange === 'function' &&

@@ -4,7 +4,7 @@ test('LN scroll length follows stable default speed and inherited SV', async ({ 
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof drawFrame === 'function' &&
       typeof createManiaScrollState === 'function' &&
@@ -88,7 +88,7 @@ test('stable default speed is anchored to the map common BPM and preserves inher
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof createManiaScrollState === 'function' &&
       typeof getManiaScrollPositionAt === 'function' &&
@@ -126,7 +126,7 @@ test('Scroll speed calculation matches osu!stable / lazer (ComputeScrollTime, ge
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof computeManiaScrollTime === 'function' &&
       typeof getManiaSpeedFactor === 'function' &&
@@ -212,7 +212,7 @@ test('F3 and F4 shortcuts adjust scrollSpeed within [1, 40] range', async ({ pag
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(() => typeof scrollSpeed === 'number', null, { timeout: 30000 });
 
   // 初始流速应为 24

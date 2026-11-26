@@ -239,6 +239,7 @@
         }
 
         function activateTab(tabId, options = {}) {
+            if (isAtlasEditor) window.AtlasScene?.textureDraft(null);
             const nextTab = getTabById(tabId);
             if (!nextTab) return false;
             if (!options.force && nextTab.id === activeTabId) {

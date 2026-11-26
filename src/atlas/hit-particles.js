@@ -1,0 +1,570 @@
+// OpenSekai's LiveFrontView projects the tap-effect world through a separate perspective camera.
+const AtlasHitParticles = (() => {
+  const rad = Math.PI / 180,
+    sin = Math.sin(27.1 * rad),
+    cos = Math.cos(27.1 * rad);
+  const focal = 540 / Math.tan(25 * rad),
+    laneUnit = 0.84;
+  // OpenSekai ArtSource/Tools/Effects.cs measures one lane as 88.26 texels
+  // of the tap frame's 128-texel cell, on a prefab billboard of size 1.8.
+  const noteParticleScale = laneUnit / ((1.8 * 88.26) / 128);
+  const zero = [0, 0, 0],
+    right = [1, 0, 0],
+    up = [0, 1, 0],
+    forward = [0, 0, 1];
+  const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  const mul = (a, n) => [a[0] * n, a[1] * n, a[2] * n];
+  const times = (a, b) => [a[0] * b[0], a[1] * b[1], a[2] * b[2]];
+  const mix = (a, b, t) => a + (b - a) * t;
+  function rotate([x, y, z], [a, b, c, w]) {
+    const i = 2 * (b * z - c * y),
+      j = 2 * (c * x - a * z),
+      k = 2 * (a * y - b * x);
+    return [x + w * i + b * k - c * j, y + w * j + c * i - a * k, z + w * k + a * j - b * i];
+  }
+  // Unity applies Euler rotations in Z, X, Y order.
+  function euler([x, y, z], rx, ry, rz) {
+    const a = x * Math.cos(rz) - y * Math.sin(rz),
+      b = x * Math.sin(rz) + y * Math.cos(rz);
+    const c = b * Math.cos(rx) - z * Math.sin(rx),
+      d = b * Math.sin(rx) + z * Math.cos(rx);
+    return [a * Math.cos(ry) + d * Math.sin(ry), c, d * Math.cos(ry) - a * Math.sin(ry)];
+  }
+  function camera([x, y, z]) {
+    y -= 5.32;
+    z += 5.86;
+    return [x, y * cos + z * sin, z * cos - y * sin];
+  }
+  const project = ([x, y, z]) => [960 + (focal * x) / z, 540 - (focal * y) / z];
+  const originDepth = camera(zero)[2];
+  function curve(c, t, pick) {
+    if (typeof c === 'number') return c;
+    if (Array.isArray(c)) return mix(curve(c[0], t, pick), curve(c[1], t, pick), pick);
+    const keys = c.keys;
+    const i = keys.findIndex(k => k[0] > t);
+    if (i === 0) return keys[0][1];
+    if (i < 0) return keys.at(-1)[1];
+    const a = keys[i - 1],
+      b = keys[i],
+      dt = b[0] - a[0],
+      u = (t - a[0]) / dt;
+    if (a[3] === null || b[2] === null) return a[1];
+    return (
+      (1 - u) * (1 - u) * ((1 + 2 * u) * a[1] + u * dt * a[3]) +
+      u * u * ((3 - 2 * u) * b[1] + (u - 1) * dt * b[2])
+    );
+  }
+  function colorAt(keys, t, channel) {
+    const i = keys.findIndex(k => k[0] > t);
+    if (i === 0) return keys[0][channel];
+    if (i < 0) return keys.at(-1)[channel];
+    return mix(keys[i - 1][channel], keys[i][channel], (t - keys[i - 1][0]) / (keys[i][0] - keys[i - 1][0]));
+  }
+  function random(seed) {
+    return () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+  }
+  function pose(e, v, position = false) {
+    for (let i = 0; i < e.pose.length; i++) {
+      const [offset, q, scale] = e.pose[i];
+      if (position || e.hierarchy || i === 0) v = times(v, scale);
+      v = rotate(v, q);
+      if (position) v = add(v, offset);
+    }
+    return v;
+  }
+  function spawn(shape, roll, beam) {
+    let p = zero,
+      dir = forward;
+    if (!shape) return [p, dir];
+    const angle = roll() * shape.arc * rad,
+      cx = Math.cos(angle),
+      sy = Math.sin(angle);
+    const radius = shape.radius * Math.sqrt(mix((1 - shape.thickness) ** 2, 1, roll()));
+    const cone = shape.angle * rad;
+    switch (shape.type) {
+      case 5: // Box
+        p = [roll() - 0.5, roll() - 0.5, roll() - 0.5];
+        break;
+      case 0:
+      case 2: {
+        // Sphere or hemisphere
+        const z = shape.type === 2 ? roll() : 2 * roll() - 1,
+          r = Math.sqrt(1 - z * z);
+        dir = [cx * r, sy * r, z];
+        p = mul(dir, radius);
+        break;
+      }
+      case 4: // Cone
+        dir = [cx * Math.sin(cone), sy * Math.sin(cone), Math.cos(cone)];
+        p = [cx * radius, sy * radius, 0];
+        break;
+      default: // Circle
+        p = [cx * radius, sy * radius, 0];
+        dir = [cx, sy, 0];
+    }
+    const [rx, ry, rz] = shape.rotation.map(v => v * rad);
+    const offset = beam ? [shape.pos[0], 0, shape.pos[2]] : shape.pos;
+    return [add(offset, euler(times(p, shape.scale), rx, ry, rz)), euler(dir, rx, ry, rz)];
+  }
+  const histories = new WeakMap();
+  function trajectory(e, seed, beam, birthPhase) {
+    let cache = histories.get(e);
+    if (!cache) {
+      cache = new Map();
+      histories.set(e, cache);
+    }
+    const key = seed + '/' + beam;
+    if (cache.has(key)) return cache.get(key);
+    const roll = random(seed),
+      pick = roll(),
+      life = curve(e.life, birthPhase, pick);
+    const [p, dir] = spawn(e.shape, roll, beam);
+    const velocity = pose(e, mul(dir, curve(e.speed, birthPhase, roll())));
+    const colorMix = roll(),
+      startColor = e.tint.map((v, i) => mix(e.minTint?.[i] ?? v, v, colorMix));
+    const track = {
+      life,
+      pick,
+      sizePick: roll(),
+      framePick: roll(),
+      spinPick: roll(),
+      startColor,
+      position: [pose(e, p, true)],
+      velocity,
+      picks: [roll(), roll(), roll()]
+    };
+    if (cache.size >= 256) cache.delete(cache.keys().next().value);
+    cache.set(key, track);
+    return track;
+  }
+  function field(e, track, name, t, beam) {
+    if (!e[name]) return zero;
+    const v = e[name].map((k, i) => curve(k, t, track.picks[i]));
+    if (beam) v[1] = 0;
+    return e[name + 'World'] ? v : pose(e, v);
+  }
+  // Cache fixed time steps. Pausing, seeking and exporting a frame sample the same trajectory.
+  function sample(e, track, age, beam) {
+    const hz = 60,
+      idx = Math.floor(age * hz),
+      pts = track.position;
+    while (pts.length <= idx + 1) {
+      const t = (pts.length - 0.5) / (hz * track.life),
+        drift = field(e, track, 'velocity', t, beam);
+      let v = add(track.velocity, mul(field(e, track, 'force', t, beam), 1 / hz));
+      if (e.clamp) {
+        const speed = Math.hypot(...v),
+          max = curve(e.clamp[0], t, track.pick);
+        if (speed > max && speed > 0) v = mul(v, mix(speed, max, e.clamp[1]) / speed);
+      }
+      track.velocity = v;
+      pts.push(add(pts.at(-1), mul(add(v, drift), 1 / hz)));
+    }
+    const step = add(pts[idx + 1], mul(pts[idx], -1));
+    return [add(pts[idx], mul(step, age * hz - idx)), mul(step, hz)];
+  }
+  const near = 0.3;
+  const edge = ([x, y, z]) => [x, y * cos + z * sin, z * cos - y * sin];
+  const cross = ([a, b, c], [x, y, z]) => [b * z - c * y, c * x - a * z, a * y - b * x];
+  const texels = new WeakMap();
+  const scratch = document.createElement('canvas');
+  const scratchCtx = scratch.getContext('2d');
+  let output, packedOutput;
+  function clipToViewport(points, axis, boundary, sign) {
+    const result = [];
+    let a = points.at(-1);
+    for (const b of points) {
+      const insideA = sign * (a[axis] - boundary) >= 0,
+        insideB = sign * (b[axis] - boundary) >= 0;
+      if (insideA !== insideB) {
+        const t = (boundary - a[axis]) / (b[axis] - a[axis]);
+        result.push([mix(a[0], b[0], t), mix(a[1], b[1], t)]);
+      }
+      if (insideB) result.push(b);
+      a = b;
+    }
+    return result;
+  }
+
+  // Isolate the atlas cell before filtering. This also handles fractional frame rectangles.
+  function cell(src) {
+    let frames = texels.get(src.img);
+    if (!frames) {
+      frames = new Map();
+      texels.set(src.img, frames);
+    }
+    const key = src.rect.join(',');
+    if (frames.has(key)) return frames.get(key);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(src.rect[2]));
+    canvas.height = Math.max(1, Math.round(src.rect[3]));
+    const g = canvas.getContext('2d', { willReadFrequently: true });
+    g.drawImage(src.img, ...src.rect, 0, 0, canvas.width, canvas.height);
+    const tile = { canvas };
+    frames.set(key, tile);
+    return tile;
+  }
+  function pixels(tile) {
+    if (!tile.data) {
+      const { width, height } = tile.canvas;
+      tile.data = tile.canvas.getContext('2d').getImageData(0, 0, width, height).data;
+      // Interpolate premultiplied color so transparent borders stay colorless.
+      for (let i = 0; i < tile.data.length; i += 4) {
+        const a = tile.data[i + 3] / 255;
+        tile.data[i] *= a;
+        tile.data[i + 1] *= a;
+        tile.data[i + 2] *= a;
+      }
+    }
+    return tile.data;
+  }
+  const fullFrame = [0, 0, 1, 1];
+  function quad(c, src, center, axisX, axisY, pivot, uv = fullFrame) {
+    const origin = camera(add(center, add(mul(axisX, pivot[0] - 0.5), mul(axisY, pivot[1] + 0.5))));
+    const rightEdge = edge(axisX),
+      down = edge(mul(axisY, -1));
+    if (AtlasEffectSurface.draw(c, src, origin, rightEdge, down, uv)) return;
+    const corners = [origin, add(origin, rightEdge), add(add(origin, rightEdge), down), add(origin, down)];
+    const m = c.getTransform();
+    // Keep depth in the third component. Dividing the other two yields physical canvas pixels.
+    function homogeneous([x, y, z]) {
+      const u = 960 * z + focal * x,
+        v = 540 * z - focal * y;
+      return [m.a * u + m.c * v + m.e * z, m.b * u + m.d * v + m.f * z, z];
+    }
+    const clipped = [];
+    let previous = corners[3];
+    for (const point of corners) {
+      if (previous[2] < near !== point[2] < near) {
+        const t = (near - previous[2]) / (point[2] - previous[2]);
+        clipped.push(homogeneous([mix(previous[0], point[0], t), mix(previous[1], point[1], t), near]));
+      }
+      if (point[2] >= near) clipped.push(homogeneous(point));
+      previous = point;
+    }
+    if (clipped.length < 3) return;
+    const xs = clipped.map(p => p[0] / p[2]),
+      ys = clipped.map(p => p[1] / p[2]);
+    let polygon = xs.map((x, i) => [x, ys[i]]);
+    // Clip the silhouette as a polygon: a corner behind the bottom of the screen
+    // should not expand a thin off-center flash into a full-viewport pixel buffer.
+    if (Math.min(...xs) < 0) polygon = clipToViewport(polygon, 0, 0, 1);
+    if (Math.max(...xs) > c.canvas.width) polygon = clipToViewport(polygon, 0, c.canvas.width, -1);
+    if (Math.min(...ys) < 0) polygon = clipToViewport(polygon, 1, 0, 1);
+    if (Math.max(...ys) > c.canvas.height) polygon = clipToViewport(polygon, 1, c.canvas.height, -1);
+    if (polygon.length < 3) return;
+    const vx = polygon.map(p => p[0]),
+      vy = polygon.map(p => p[1]);
+    const left = Math.max(0, Math.floor(Math.min(...vx))),
+      top = Math.max(0, Math.floor(Math.min(...vy)));
+    const w = Math.min(c.canvas.width, Math.ceil(Math.max(...vx))) - left;
+    const h = Math.min(c.canvas.height, Math.ceil(Math.max(...vy))) - top;
+    if (w <= 0 || h <= 0) return;
+    const tile = cell(src);
+    const [u0, v0, du, dv] = uv;
+    const sx = u0 * tile.canvas.width,
+      sw = du * tile.canvas.width;
+    const frameY = v0 * tile.canvas.height,
+      frameHeight = dv * tile.canvas.height;
+    const zMin = Math.min(...corners.map(p => p[2]));
+    if (zMin >= near && (Math.max(w, h) * (Math.abs(rightEdge[2]) + Math.abs(down[2]))) / zMin < 0.08) {
+      // A screen-facing sprite (or a subpixel perspective difference) needs only one native draw.
+      c.save();
+      c.setTransform(xs[1] - xs[0], ys[1] - ys[0], xs[3] - xs[0], ys[3] - ys[0], xs[0], ys[0]);
+      c.drawImage(tile.canvas, sx, frameY, sw, frameHeight, 0, 0, 1, 1);
+      c.restore();
+      return;
+    }
+    const a = homogeneous(origin),
+      b = homogeneous(rightEdge),
+      d = homogeneous(down);
+    if (Math.abs(b[2]) < 1e-9 && Math.abs(b[1]) < 1e-9 && b[0] > 0) {
+      // The UV coordinate is affine in X on each screen row of upright and ground-aligned quads.
+      c.save();
+      c.resetTransform();
+      for (let row = top; row < top + h; row++) {
+        const y = row + 0.5,
+          div = y * d[2] - d[1],
+          t = (a[1] - y * a[2]) / div,
+          depth = a[2] + t * d[2];
+        if (!(t >= 0 && t < 1 && depth >= near)) continue;
+        const x = (a[0] + t * d[0]) / depth,
+          width = b[0] / depth;
+        const sh = Math.min(frameHeight, Math.abs((frameHeight * depth) / div));
+        const sy = frameY + Math.max(0, Math.min(frameHeight - sh, t * frameHeight - sh / 2));
+        if (uv === fullFrame) {
+          c.drawImage(tile.canvas, sx, sy, sw, sh, x, row, width, 1);
+        } else {
+          // Adjacent lane lights share a pixel boundary. Keep the UV at each sample center
+          // unchanged when assigning the edge pixel to exactly one of the two lanes.
+          const leftPixel = Math.ceil(x - 0.5),
+            rightPixel = Math.ceil(x + width - 0.5);
+          const count = rightPixel - leftPixel;
+          if (count > 0)
+            c.drawImage(
+              tile.canvas,
+              sx + ((leftPixel - x) * sw) / width,
+              sy,
+              (count * sw) / width,
+              sh,
+              leftPixel,
+              row,
+              count,
+              1
+            );
+        }
+      }
+      c.restore();
+      return;
+    }
+    const u = cross(d, a),
+      v = cross(a, b),
+      q = cross(b, d);
+    const determinant = a[0] * q[0] + a[1] * q[1] + a[2] * q[2];
+    if (!Number.isFinite(determinant) || Math.abs(determinant) < 1e-8) return;
+    // One inverse homography across the entire surface, including a clipped near edge.
+    // Each destination pixel is composited once, even for translucent or additive effects.
+    const source = pixels(tile),
+      tw = tile.canvas.width,
+      th = tile.canvas.height;
+    if (scratch.width < w) scratch.width = w;
+    if (scratch.height < h) scratch.height = h;
+    if (!output || output.width < w || output.height < h) {
+      output = scratchCtx.createImageData(scratch.width, scratch.height);
+      packedOutput = new Uint32Array(output.data.buffer);
+    }
+    const dest = output.data,
+      stride = output.width * 4;
+    for (let row = 0; row < h; row++) {
+      const y = top + row + 0.5;
+      let lo = left + w,
+        hi = left;
+      let prev = polygon.at(-1);
+      for (const p of polygon) {
+        if (prev[1] <= y !== p[1] <= y) {
+          const x = mix(prev[0], p[0], (y - prev[1]) / (p[1] - prev[1]));
+          lo = Math.min(lo, x);
+          hi = Math.max(hi, x);
+        }
+        prev = p;
+      }
+      const start = Math.max(0, Math.ceil(lo - left - 0.5)),
+        end = Math.min(w, Math.ceil(hi - left - 0.5));
+      const base = row * output.width;
+      packedOutput.fill(0, base, base + start);
+      packedOutput.fill(0, base + end, base + w);
+      const x0 = left + start + 0.5;
+      let su = u[0] * x0 + u[1] * y + u[2],
+        sv = v[0] * x0 + v[1] * y + v[2],
+        den = q[0] * x0 + q[1] * y + q[2];
+      for (
+        let x = start, i = row * stride + 4 * start;
+        x < end;
+        x++, i += 4, su += u[0], sv += v[0], den += q[0]
+      ) {
+        const inv = 1 / den,
+          s = su * inv,
+          t = sv * inv;
+        if (s < 0 || s >= 1 || t < 0 || t >= 1 || !(determinant * inv >= near)) {
+          dest[i + 3] = 0;
+          continue;
+        }
+        const tx = Math.max(0, Math.min(tw - 1, (u0 + s * du) * tw - 0.5)),
+          ty = Math.max(0, Math.min(th - 1, (v0 + t * dv) * th - 0.5));
+        const ix = Math.floor(tx),
+          iy = Math.floor(ty),
+          fx = tx - ix,
+          fy = ty - iy;
+        const p = (iy * tw + ix) * 4,
+          r = ix + 1 < tw ? p + 4 : p,
+          delta = iy + 1 < th ? tw * 4 : 0;
+        const p00 = (1 - fx) * (1 - fy),
+          p10 = fx * (1 - fy),
+          p01 = (1 - fx) * fy,
+          p11 = fx * fy;
+        const alpha =
+          source[p + 3] * p00 +
+          source[r + 3] * p10 +
+          source[p + delta + 3] * p01 +
+          source[r + delta + 3] * p11;
+        dest[i + 3] = alpha;
+        if (alpha >= 0.5) {
+          const gain = 255 / alpha;
+          for (let ch = 0; ch < 3; ch++)
+            dest[i + ch] =
+              gain *
+              (source[p + ch] * p00 +
+                source[r + ch] * p10 +
+                source[p + delta + ch] * p01 +
+                source[r + delta + ch] * p11);
+        }
+      }
+    }
+    scratchCtx.putImageData(output, 0, 0, 0, 0, w, h);
+    c.save();
+    c.resetTransform();
+    c.drawImage(scratch, 0, 0, w, h, left, top, w, h);
+    c.restore();
+  }
+  function place(v, opts, translate) {
+    const wide = [v[0] * opts.width, v[1], v[2]];
+    const rotated = opts.angle ? euler(wide, 0, 0, opts.angle) : wide;
+    const result = times(rotated, [opts.scale[0], opts.scale[1], 1]);
+    return translate ? add(result, opts.anchor) : result;
+  }
+  function paint(c, e, track, age, phase, opts, img, tile) {
+    if (age < 0 || age >= track.life) return;
+    const t = age / track.life,
+      pick = track.pick,
+      beam = opts.alignBeam && ['aura', 'aura_add'].includes(e.name);
+    const alpha = track.startColor[3] * (e.fade ? colorAt(e.fade.alpha, t, 1) : 1);
+    if (alpha <= 0.002) return;
+    const [p, velocity] = sample(e, track, age, beam);
+    const [nx, ny, start, animation, cycles] = e.sheet || [1, 1, 0, 0, 1];
+    const frame = Math.floor(
+      (curve(start, phase, track.framePick) + curve(animation, t, track.framePick) * cycles) * nx * ny + 1e-6
+    );
+    const index = ((frame % (nx * ny)) + nx * ny) % (nx * ny);
+    const sw = (img.naturalWidth || img.width) / nx,
+      sh = (img.naturalHeight || img.height) / ny;
+    const rect = [(index % nx) * sw, Math.floor(index / nx) * sh, sw, sh];
+    const tint = track.startColor
+      .slice(0, 3)
+      .map((v, i) => Math.round(15 * v * (e.fade ? colorAt(e.fade.rgb, t, i + 1) : 1)) / 15);
+    const src = AtlasEffectSurface.active(c) ? { img, rect, color: tint } : tile(img, rect, tint);
+    const size = curve(e.size, phase, track.sizePick),
+      grow = curve(e.grow ?? 1, t, pick);
+    const holdSheet = opts.holdBeam && e.name === 'aura';
+    const width = (holdSheet ? laneUnit : size) * grow;
+    let height = curve(e.height ?? e.size, phase, track.sizePick) * curve(e.growY ?? e.grow ?? 1, t, pick);
+    let xAxis = right,
+      yAxis = up;
+    let spin = curve(e.spin, phase, track.spinPick) + age * curve(e.angular ?? 0, t, pick);
+    if (e.mode === 1) {
+      const vx = velocity[0],
+        vy = velocity[1] * cos + velocity[2] * sin;
+      spin += Math.atan2(-vx, vy);
+      height = Math.abs(height * e.stretch[0] + Math.hypot(...velocity) * e.stretch[1]);
+    }
+    if (e.mode === 2 || e.mode === 4) yAxis = forward;
+    else if (!e.local) yAxis = [0, cos, sin];
+    const tiltX = curve(e.tilt?.[0] ?? 0, phase, pick),
+      tiltY = curve(e.tilt?.[1] ?? 0, phase, pick);
+    function axis(axis) {
+      const [x, y, z] = euler(axis, tiltX, tiltY, spin);
+      const v = add(add(mul(xAxis, x), mul(yAxis, y)), [0, 0, z]);
+      if (e.mode === 0 && e.local) return pose(e, v);
+      const scale = e.pose.reduce((s, part, i) => (e.hierarchy || !i ? times(s, part[2]) : s), [1, 1, 1]);
+      return mul(v, axis === right ? scale[0] : scale[1]);
+    }
+    const pivot = beam ? [e.pivot[0], 0.5] : e.pivot;
+    c.globalAlpha = Math.min(1, alpha);
+    c.globalCompositeOperation = e.additive ? 'lighter' : 'source-over';
+    if (opts.laneFloor && e.mode === 2) {
+      // The prefab floor strip is wider than one effect lane (1.267 vs 0.84), and
+      // extends in front of z=0. Intersect it in emitter space, retaining atlas UVs.
+      const axisX = mul(axis(right), width),
+        axisZ = mul(axis(up), height);
+      const left = p[0] + axisX[0] * (pivot[0] - 0.5);
+      const far = p[2] + axisZ[2] * (pivot[1] + 0.5);
+      const x0 = Math.max(left, -laneUnit / 2),
+        x1 = Math.min(left + axisX[0], laneUnit / 2);
+      const near = Math.max(0, far - axisZ[2]);
+      if (x1 <= x0 || far <= near) return;
+      const uv = [(x0 - left) / axisX[0], 0, (x1 - x0) / axisX[0], (far - near) / axisZ[2]];
+      quad(
+        c,
+        src,
+        place([(x0 + x1) / 2, p[1], (far + near) / 2], opts, true),
+        place([x1 - x0, 0, 0], opts, false),
+        place([0, 0, far - near], opts, false),
+        [0, 0],
+        uv
+      );
+      return;
+    }
+    // Size the burst around its hit point before applying the pack layout. A held
+    // sheet has an explicit lane width; its horizontal span follows the note.
+    const scale = opts.laneFloor || e.mode === 4 ? 1 : noteParticleScale;
+    // Adjacent tap auras meet because their prefab widths exceed the 0.84 lane spacing.
+    // The tap-frame artwork calibration only sizes the surrounding burst horizontally.
+    const tapSheet = opts.tapAura && (e.name === 'aura' || e.name === 'aura_add');
+    const displayWidth = holdSheet || tapSheet ? width : width * scale;
+    const center = place(mul(p, scale), opts, true);
+    if (e.world && opts.birthLane) center[0] += (opts.birthLane(age) - opts.lane) * laneUnit;
+    quad(
+      c,
+      src,
+      center,
+      place(mul(axis(right), displayWidth), opts, false),
+      place(mul(axis(up), height * scale), opts, false),
+      pivot
+    );
+  }
+  function emit(c, e, time, opts, img, tile, seed) {
+    const roll = random(seed),
+      elapsed = time - curve(e.delay, 0, roll());
+    if (elapsed < 0) return;
+    const limit = Math.max(curve(e.life, 0, 0), curve(e.life, 0, 1));
+    const last = e.loop ? Math.floor(elapsed / e.duration) : 0;
+    const first = e.loop ? Math.max(0, Math.floor((elapsed - limit) / e.duration)) : 0;
+    const beam = opts.alignBeam && ['aura', 'aura_add'].includes(e.name);
+    for (let cycle = first; cycle <= last; cycle++) {
+      const now = elapsed - cycle * e.duration;
+      let serial = 0;
+      function birth(at, id) {
+        const age = now - at;
+        if (age < 0 || age > limit) return;
+        const phase = at / e.duration;
+        const track = trajectory(
+          e,
+          (seed + Math.imul(cycle + 1, 2654435761) + Math.imul(id + 1, 2246822519)) >>> 0,
+          beam,
+          phase
+        );
+        paint(c, e, track, age, phase, opts, img, tile);
+      }
+      for (const [at, count] of e.bursts) {
+        const n = Math.min(e.limit, Math.round(curve(count, at / e.duration, roll())));
+        for (let i = 0; i < n; i++) birth(at, serial++);
+      }
+      const rate = curve(e.rate, 0, roll());
+      if (rate > 0) {
+        const start = Math.max(1, Math.ceil((now - limit) * rate));
+        const end = Math.min(Math.floor(now * rate), Math.floor(e.duration * rate));
+        for (let i = start; i <= end; i++) birth(i / rate, serial + i);
+      }
+    }
+  }
+  function options(lane, slot, width = 1, angle = 0) {
+    const [x, y] = slot?.position || [0, 0];
+    return {
+      lane,
+      anchor: [(lane - 6 + x) * laneUnit, y * laneUnit, 0],
+      scale: slot?.scale || [1, 1],
+      width,
+      angle: angle * rad
+    };
+  }
+  function alignHold(opts, judgeY) {
+    const delta = ((project(camera(zero))[1] - judgeY) * originDepth) / focal;
+    opts.anchor = add(opts.anchor, [0, delta * cos, delta * sin]);
+  }
+  return {
+    emit,
+    options,
+    alignHold,
+    quad,
+    place,
+    laneUnit,
+    begin: c => AtlasEffectSurface.begin(c, focal),
+    end: AtlasEffectSurface.end,
+    invalidate(image) {
+      texels.delete(image);
+      AtlasEffectSurface.invalidate(image);
+    }
+  };
+})();

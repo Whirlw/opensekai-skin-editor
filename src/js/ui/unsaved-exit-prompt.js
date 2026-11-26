@@ -4,6 +4,7 @@
 // ============================================================================
 
         (function initUnsavedExitPrompt() {
+            if (isAtlasEditor) return;
             const desktop = window.skinEditorDesktop;
             if (!desktop || typeof desktop.onCloseRequested !== 'function' || typeof desktop.allowClose !== 'function') {
                 return;

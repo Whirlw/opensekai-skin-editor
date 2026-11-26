@@ -12,7 +12,7 @@ async function boot(page) {
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof textureImageEditorUi !== 'undefined' && typeof getManiaNoteTextureName === 'function',
     null,
@@ -37,7 +37,7 @@ async function bootDefaultWorkspace(page) {
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof textureImageEditorUi !== 'undefined' && typeof isDefaultSkinLoaded !== 'undefined',
     null,

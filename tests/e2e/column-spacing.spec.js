@@ -4,7 +4,7 @@ test('ColumnSpacing is read and exported with keys - 1 values for every key mode
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
 
-  await page.goto('/');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof parseSkinIniLazer === 'function' && typeof generateSkinIniText === 'function',
     null,

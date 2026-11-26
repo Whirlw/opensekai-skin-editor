@@ -6,7 +6,7 @@ const SKIN = path.join(ROOT, 'samples', 'skins', 'Kumakalerki.osk');
 const MINIMAL_BEATMAP = path.join(ROOT, 'samples', 'beatmaps', 'minimal-4k.osu');
 
 test('StageLight 上传不会按源文件名覆盖 LightingN', async ({ page }) => {
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof triggerTextureUpload === 'function' && typeof userReplacedTextures !== 'undefined',
     null,
@@ -66,7 +66,7 @@ test('默认皮肤替换 KeyImage 不会同步替换 KeyImageD', async ({ page }
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof triggerTextureUpload === 'function' && typeof userReplacedTextures !== 'undefined',
     null,
@@ -141,7 +141,7 @@ test('长条打击特效 LightingL 与单键打击特效 LightingN 的替换相�
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof triggerTextureUpload === 'function' && typeof userReplacedTextures !== 'undefined',
     null,

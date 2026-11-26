@@ -26,7 +26,8 @@ function collectFiles(dir, extensions, recursive = true) {
 const srcJsFiles = collectFiles(jsRoot, ['.js'], true).sort();
 const electronFiles = collectFiles(electronRoot, ['.cjs'], false).sort();
 const toolFiles = collectFiles(toolsDir, ['.mjs', '.cjs'], false).sort();
-const allSyntaxFiles = [...srcJsFiles, ...electronFiles, ...toolFiles];
+const atlasFiles = collectFiles(path.join(root, 'src/atlas'), ['.js']);
+const allSyntaxFiles = [...atlasFiles, ...srcJsFiles, ...electronFiles, ...toolFiles];
 
 for (const file of allSyntaxFiles) {
   const result = spawnSync(process.execPath, ['--check', file], { stdio: 'inherit' });

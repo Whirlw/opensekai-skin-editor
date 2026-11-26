@@ -15,7 +15,7 @@ test('高密度长条谱 Seek 往返、UpsideDown 切换与大型 .osk 并发导
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof drawFrame === 'function' && typeof getOrBuildNotesRenderIndex === 'function',
     null,
@@ -122,7 +122,7 @@ test('纯色贴图创建器防抖输入后立即确认创建仍同步读取最�
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof textureImageEditorUi !== 'undefined' && typeof createSolidShapeTexture === 'function',
     null,
@@ -181,7 +181,7 @@ test('纯色贴图创建器防抖输入后立即确认创建仍同步读取最�
 });
 
 test('i18n 语言切换在 zh-CN 与 en 间正确启用/还原帮助弹窗 HTML 翻译', async ({ page }) => {
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(() => typeof window.I18n !== 'undefined');
 
   await page.evaluate(() => window.I18n.setLanguage('en'));

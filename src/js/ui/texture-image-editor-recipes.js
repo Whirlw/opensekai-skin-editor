@@ -447,6 +447,7 @@
         let textureEditorCloseToken = 0;
 
         function finalizeEditorClose(options = {}) {
+            if (isAtlasEditor) window.AtlasScene?.textureDraft(null);
             for (const tab of tabs) {
                 if (tab.kind === 'texture') clearEditorStateTimers(tab.state);
             }

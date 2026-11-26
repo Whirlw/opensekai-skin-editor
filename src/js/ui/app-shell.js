@@ -361,18 +361,22 @@
 
         configureAppleTouchFileInputs();
         initLeftPanelUI();
-        updateSkinInfoDisplay();
-        loadDefaultSkin();
-        // 初始化可视化皮肤参数编辑器系统
-        initSkinEditorUI();
-        // 初始化启动阶段谱面 / 皮肤选择面板与拖拽上传
+        if (isAtlasEditor) {
+            initSkinEditorDialogUI();
+            initTextureImageEditorUI();
+        } else {
+            updateSkinInfoDisplay();
+            loadDefaultSkin();
+            // 初始化可视化皮肤参数编辑器系统
+            initSkinEditorUI();
+            // 初始化贴图拉伸规则帮助说明弹窗
+            initHelpModalUI();
+            // 初始化关于、版权与第三方许可弹窗
+            initAboutModalUI();
+            // 保存初始皮肤快照
+            saveInitialSkinSnapshot();
+        }
         initStartupActionsUI();
-        // 初始化贴图拉伸规则帮助说明弹窗
-        initHelpModalUI();
-        // 初始化关于、版权与第三方许可弹窗
-        initAboutModalUI();
-        // 保存初始皮肤快照
-        saveInitialSkinSnapshot();
         // 初始化时立即同步画布像素与显示视口尺寸
         syncCanvasSize();
         requestAnimationFrame(syncCanvasSize);

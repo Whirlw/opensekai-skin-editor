@@ -33,7 +33,7 @@ function collectPageErrors(page) {
 }
 
 async function bootWorkspace(page) {
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof textureImageEditorUi !== 'undefined' && typeof isStartupWorkspaceReady === 'function',
     null,

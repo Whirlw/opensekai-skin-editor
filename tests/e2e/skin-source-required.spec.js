@@ -9,7 +9,7 @@ async function boot(page) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(() => (
     typeof openSkinEditorDialogFromToolbar === 'function' &&
     typeof isSkinEditingWorkspaceReady === 'function' &&

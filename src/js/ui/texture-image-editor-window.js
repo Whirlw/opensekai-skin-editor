@@ -223,6 +223,9 @@
             }
 
             removeTab(tab.id, { restorePreview: true });
+            if (isAtlasEditor && !tabs.some(item => item.kind === 'texture')) {
+                finalizeEditorClose({ restoreSnapshot: false });
+            }
             return true;
         }
 

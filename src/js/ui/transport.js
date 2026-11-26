@@ -56,7 +56,7 @@
             setPlayPauseUi(true);
             animationId = requestAnimationFrame(drawFrame);
             resumeStoryboardPlayback();
-            if (typeof resumeManiaHitsoundPlayback === 'function') {
+            if (!isAtlasEditor && typeof resumeManiaHitsoundPlayback === 'function') {
                 void resumeManiaHitsoundPlayback();
             }
 
@@ -151,8 +151,9 @@
             } catch (_) {}
             syncNotesStateWithTime(targetTime * 1000);
 
-            // 拖动到哪里就直接在哪个位置开始播放
-            playAudioAndBeatmap();
+            // Atlas authors scrub a paused frame to edit positions directly on the canvas.
+            if (isAtlasEditor && !isPlaying) drawFrame();
+            else playAudioAndBeatmap();
         }
 
         if (ui.progressRange) {

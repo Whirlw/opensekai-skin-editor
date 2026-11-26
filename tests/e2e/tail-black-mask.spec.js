@@ -7,7 +7,7 @@ test('skin.ini tail aliases keep their black mask pixels opaque', async ({ page 
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof processSkinImage === 'function' && typeof skinImageStore !== 'undefined',
     null,

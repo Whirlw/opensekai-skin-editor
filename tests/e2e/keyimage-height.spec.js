@@ -14,7 +14,7 @@ async function boot(page) {
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(() => typeof collectKeyImageHeightTarget === 'function');
   await page.setInputFiles('#oszInput', BEATMAP);
   await page.waitForFunction(
@@ -34,7 +34,7 @@ async function bootDefaultSkin(page) {
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(() => typeof collectKeyImageHeightTarget === 'function');
   await page.setInputFiles('#oszInput', BEATMAP);
   await page.waitForFunction(

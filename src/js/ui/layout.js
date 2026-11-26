@@ -61,7 +61,7 @@
 
         if (ui.speedRange) {
             ui.speedRange.addEventListener('input', (e) => {
-                scrollSpeed = Math.max(1, Math.min(40, Math.round(parseFloat(e.target.value)) || 1));
+                scrollSpeed = isAtlasEditor ? Number(e.target.value) : Math.max(1, Math.min(40, Math.round(parseFloat(e.target.value)) || 1));
                 if (ui.speedText) ui.speedText.innerText = String(scrollSpeed);
                 updateSpeedFill(scrollSpeed);
                 drawFrame();
@@ -232,7 +232,13 @@
                     { version: bm.data.metadata.version }
                 );
             }
-            ui.stats.keys.innerText = bm.stats.keys + 'K';
+            if (isAtlasEditor) {
+                const native = !!bm.data.atlasNotes;
+                const card = ui.stats.keys.parentElement;
+                card.querySelector('.diff-stat-lbl').textContent = native ? '轨道' : '键数';
+                card.title = native ? 'OpenSekai 轨道数' : 'Mania 键数';
+            }
+            ui.stats.keys.innerText = bm.data.atlasNotes ? String(bm.stats.keys) : bm.stats.keys + 'K';
             ui.stats.notes.innerText = bm.stats.notes;
             ui.stats.holds.innerText = bm.stats.holds;
             const secs = Math.floor(bm.stats.lengthMs / 1000);
@@ -302,7 +308,7 @@
             const currentIdx = parseInt(ui.diff.value, 10) || 0;
             const currentBm = beatmaps[currentIdx] || beatmaps[0];
             if (ui.diffLabel && currentBm && currentBm.data && currentBm.data.metadata) {
-                ui.diffLabel.textContent = `[${currentBm.data.metadata.version}] (${currentBm.stats.keys}K) ▾`;
+                ui.diffLabel.textContent = `[${currentBm.data.metadata.version}] (${currentBm.stats.keys}${currentBm.data.atlasNotes ? ' 轨' : 'K'}) ▾`;
             }
 
             beatmaps.forEach((bm, idx) => {
@@ -314,7 +320,7 @@
                 iconSpan.className = 'icon';
                 const badge = document.createElement('span');
                 badge.className = 'diff-badge-icon';
-                badge.textContent = `${bm.stats.keys}K`;
+                badge.textContent = `${bm.stats.keys}${bm.data.atlasNotes ? " 轨" : "K"}`;
                 iconSpan.appendChild(badge);
 
                 const itemText = document.createElement('div');
@@ -331,7 +337,7 @@
                 const m = Math.floor(durationSec / 60);
                 const s = durationSec % 60;
                 const durStr = `${m}:${s < 10 ? '0' : ''}${s}`;
-                desc.textContent = `${bm.stats.keys} 键 | 音符: ${bm.stats.notes || 0} | 长条: ${bm.stats.holds || 0} | 时长: ${durStr}`;
+                desc.textContent = `${bm.stats.keys} ${bm.data.atlasNotes ? '轨' : '键'} | 音符: ${bm.stats.notes || 0} | 长条: ${bm.stats.holds || 0} | 时长: ${durStr}`;
 
                 itemText.appendChild(title);
                 itemText.appendChild(desc);

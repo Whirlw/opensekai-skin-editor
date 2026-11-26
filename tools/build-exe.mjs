@@ -40,6 +40,7 @@ function run(command, args) {
 async function copyRuntimeFiles() {
   const files = [
     'index.html',
+    'mania.html',
     'LICENSE',
     'THIRD_PARTY_NOTICES.md',
     'src/css/style.css',
@@ -54,7 +55,7 @@ async function copyRuntimeFiles() {
     await fs.cp(path.join(root, relPath), targetPath);
   }
 
-  for (const dirName of ['electron', 'assets']) {
+  for (const dirName of ['electron', 'assets', 'src/atlas']) {
     await fs.cp(path.join(root, dirName), path.join(stageDir, dirName), { recursive: true });
   }
 
@@ -81,7 +82,7 @@ async function stampExecutableResources(targetExe, iconPath, packageJson) {
   const args = [
     path.relative(root, targetExe),
     '--set-icon', path.relative(root, iconPath),
-    '--set-version-string', 'FileDescription', 'osu!mania 可视化皮肤编辑器',
+    '--set-version-string', 'FileDescription', 'OpenSekai Atlas 资源包编辑器',
     '--set-version-string', 'ProductName', packageJson.build.productName,
     '--set-version-string', 'CompanyName', packageJson.author || 'BJZM',
     '--set-version-string', 'LegalCopyright', `Copyright (C) ${packageJson.author || 'BJZM'}`,
@@ -106,21 +107,21 @@ async function stampExecutableResources(targetExe, iconPath, packageJson) {
 async function preparePortableMetadata() {
   await fs.writeFile(
     path.join(unpackedDir, '.portable'),
-    '# osu!mania skin editor portable flag\r\n# All user settings, caches, and offline projects will be stored in ./data\r\n'
+    '# Atlas editor portable flag\r\n# All user settings, caches, and offline projects will be stored in ./data\r\n'
   );
   await fs.mkdir(path.join(unpackedDir, 'data'), { recursive: true });
   await fs.writeFile(
     path.join(unpackedDir, 'README_便携说明.txt'),
     [
-      'osu!mania 可视化皮肤编辑器 - 绿色免安装便携版',
+      'OpenSekai Atlas 资源包编辑器 - 绿色免安装便携版',
       '================================================================',
       '',
       '【秒开运行（推荐）】',
-      '直接双击目录中的 osu-mania-skin-editor.exe 即可秒开启动。',
+      '直接双击目录中的 opensekai-atlas-editor.exe 即可秒开启动。',
       '免安装绿色版无需每次启动解压数百兆临时文件，彻底免除 CPU、磁盘 IO 与杀软扫描等待。',
       '',
       '【完全便携】',
-      '软件的所有设置、缓存及皮肤项目均自动保存在同级的 data/ 文件夹中。',
+      '软件的所有设置与缓存均自动保存在同级的 data/ 文件夹中。',
       '将整个文件夹复制或移动至其他电脑或 U 盘，您的配置与数据均会完整随身保留，不会向系统写入残留。',
       ''
     ].join('\r\n'),

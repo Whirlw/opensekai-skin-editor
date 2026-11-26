@@ -5,6 +5,10 @@
 
         function installFramesToStores(frames, selected, options = {}) {
             if (!selected || !frames || frames.length === 0) return null;
+            if (isAtlasEditor && selected.librarySource?.atlasBlob) {
+                window.AtlasScene?.textureDraft(selected.librarySource, frames[0]);
+                return frames[0];
+            }
             if (selected.kind === 'library') {
                 return installTextureLibraryFramesToStores(frames, selected, options);
             }

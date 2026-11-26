@@ -1,8 +1,8 @@
 {
-  "name": "osu-mania-skin-editor",
+  "name": "opensekai-atlas-editor",
   "version": "0.4.7-preview.1",
   "private": true,
-  "description": "osu!mania 皮肤编辑器（Skin Editor）：可视化制作、修改、预览并导出 osu!stable mania 皮肤",
+  "description": "OpenSekai Atlas 资源包编辑器",
   "author": "BJZM",
   "license": "MIT",
   "main": "electron/main.cjs",
@@ -33,8 +33,8 @@
     "extract-zip": "2.0.1"
   },
   "build": {
-    "appId": "com.osumania.skineditor",
-    "productName": "osu-mania-skin-editor",
+    "appId": "org.opensekai.atlas.editor",
+    "productName": "opensekai-atlas-editor",
     "asar": true,
     "directories": {
       "output": "dist"
@@ -42,6 +42,8 @@
     "files": [
       "electron/**/*",
       "index.html",
+      "mania.html",
+      "src/atlas/**/*",
       "src/css/style.css",
       "src/js/bundle.js",
       "vendor/jszip.min.js",
@@ -53,7 +55,7 @@
       "package.json"
     ],
     "portable": {
-      "unpackDirName": "osu-mania-skin-editor",
+      "unpackDirName": "opensekai-atlas-editor",
       "splashImage": "assets/splash.bmp"
     },
     "win": {
@@ -72,7 +74,7 @@
           ]
         }
       ],
-      "artifactName": "osu-mania-skin-editor-${version}-${arch}.${ext}"
+      "artifactName": "opensekai-atlas-editor-${version}-${arch}.${ext}"
     }
   }
 }

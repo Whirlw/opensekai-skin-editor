@@ -1988,6 +1988,7 @@ window.DEFAULT_SKIN_HITSOUND_ASSETS = [
 // --- END core/stage-layout.js ---
 
 // --- BEGIN core/state.js ---
+const isAtlasEditor = document.documentElement.dataset.editor === 'atlas';
 // ============================================================================
 // state.js - 全局状态、DOM 引用、动画时钟与共享常量
 // 依赖：core/stage-layout.js
@@ -5536,12 +5537,17 @@ async function getBeatmapDecoder() {
                 }
             }
 
+            if (isAtlasEditor && window.AtlasCharts) {
+                AtlasCharts.prepareAudio(bmInfo, currentOszZip);
+            }
+
             // 2. 加载当前难度背景图 (仅在画布内部渲染，页面整体背景保持统一深灰)
             const bgFileKey = currentOszZip ? getBeatmapBackgroundKey(currentOszZip, bmInfo) : null;
-            if (bgFileKey) {
+            if (bgFileKey || bmInfo.atlasDemo) {
                 try {
-                    const bgBlob = await currentOszZip.file(bgFileKey).async("blob");
-                    const bgUrl = URL.createObjectURL(bgBlob);
+                    const bgUrl = bgFileKey
+                        ? URL.createObjectURL(await currentOszZip.file(bgFileKey).async("blob"))
+                        : null;
                     // 页面外层背景保持纯净深灰，不展示曲绘
                     if (pageBgUrl) {
                         try { URL.revokeObjectURL(pageBgUrl); } catch (_) { }
@@ -5571,10 +5577,11 @@ async function getBeatmapDecoder() {
                                 drawFrame();
                                 resolve();
                             };
-                            nextImg.src = bgUrl;
+                            if (bgFileKey) nextImg.src = bgUrl;
+                            else AtlasImages.attach(nextImg, 'background/demo-jacket.png');
                         });
                     } finally {
-                        try { URL.revokeObjectURL(bgUrl); } catch (_) { }
+                        if (bgFileKey) URL.revokeObjectURL(bgUrl);
                     }
                 } catch (e) {
                     console.warn("加载难度背景图异常:", e);
@@ -5656,7 +5663,7 @@ async function getBeatmapDecoder() {
                 };
             }).sort((a, b) => a.startTime - b.startTime);
 
-            if (typeof prepareManiaHitsoundPlayback === 'function') {
+            if (!isAtlasEditor && typeof prepareManiaHitsoundPlayback === 'function') {
                 await prepareManiaHitsoundPlayback();
             }
 
@@ -11343,9 +11350,12 @@ async function getBeatmapDecoder() {
                 // 特效动画时钟：播放时前进、暂停时冻结（见 config.js updateEffectAnimClock）
                 updateEffectAnimClock();
                 if (canvas && canvas.clientWidth > 0 && canvas.clientHeight > 0) {
-                    if (canvas.width !== canvas.clientWidth || canvas.height !== canvas.clientHeight) {
-                        canvas.width = canvas.clientWidth;
-                        canvas.height = canvas.clientHeight;
+                    const density = isAtlasEditor ? window.devicePixelRatio || 1 : 1;
+                    const width = Math.round(canvas.clientWidth * density);
+                    const height = Math.round(canvas.clientHeight * density);
+                    if (canvas.width !== width || canvas.height !== height) {
+                        canvas.width = width;
+                        canvas.height = height;
                     }
                 }
                 ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -11367,6 +11377,11 @@ async function getBeatmapDecoder() {
                         updateTimeLabels(playbackTime, totalDuration);
                         updateProgressFill(playbackTime, totalDuration);
                     }
+                }
+
+                if (isAtlasEditor) {
+                    window.AtlasScene?.draw(ctx, canvas.width, canvas.height, currentTime);
+                    return;
                 }
 
                 // ---- 背景渲染、淡入淡出过渡动画与背景暗化 ----
@@ -12927,7 +12942,7 @@ window.APP_INFO = Object.freeze({
     license: 'MIT'
 });
 
-void primeDefaultSkin();
+if (!isAtlasEditor) void primeDefaultSkin();
 // --- END core/bootstrap.js ---
 
 // --- BEGIN cursor.js ---
@@ -13542,9 +13557,10 @@ void primeDefaultSkin();
         }
 
         function getStartupRequirementCopy() {
+
             if (!startupWorkflowBeatmapReady && !startupWorkflowSkinReady) {
                 return {
-                    title: '请导入谱面和皮肤',
+                    title: isAtlasEditor ? '请选择谱面和资源包' : '请导入谱面和皮肤',
                     actions: ['beatmap', 'skin']
                 };
             }
@@ -13556,7 +13572,7 @@ void primeDefaultSkin();
             }
             if (!startupWorkflowSkinReady) {
                 return {
-                    title: '请导入皮肤',
+                    title: isAtlasEditor ? '请选择资源包' : '请导入皮肤',
                     actions: ['skin']
                 };
             }
@@ -13637,6 +13653,15 @@ void primeDefaultSkin();
                 ? window.I18n.t.bind(window.I18n)
                 : (value, vars = {}) => String(value).replace(/\{(\w+)\}/g, (_, key) => vars[key] ?? `{${key}}`);
 
+            if (isAtlasEditor) {
+                beatmapDesc.textContent = startupWorkflowBeatmapReady
+                    ? `已载入 ${startupWorkflowBeatmapName}，点击可更换`
+                    : '点击或拖放 Atlas 曲包 ZIP、谱面 JSON、.osz 或 .osu 文件';
+                skinDesc.textContent = '点击或拖放含 pack.json 的资源包 ZIP';
+                defaultDesc.textContent = startupWorkflowBeatmapReady
+                    ? '用默认资源预览当前谱面' : '使用默认资源包和内置演示谱面';
+                return;
+            }
             if (beatmapDesc) {
                 beatmapDesc.textContent = startupWorkflowBeatmapReady
                     ? (startupWorkflowSkinReady
@@ -13666,7 +13691,7 @@ void primeDefaultSkin();
             updateStartupPanelState();
             syncSkinEditingAvailabilityUI();
             syncStartupPlayerControls();
-            if (isStartupWorkspaceReady() && typeof refreshSkinEditorAfterSkinImport === 'function') {
+            if (!isAtlasEditor && isStartupWorkspaceReady() && typeof refreshSkinEditorAfterSkinImport === 'function') {
                 refreshSkinEditorAfterSkinImport();
             }
             drawFrame();
@@ -13677,7 +13702,7 @@ void primeDefaultSkin();
             startupWorkflowSkinName = sourceLabel || '';
             updateStartupPanelState();
             syncSkinEditingAvailabilityUI();
-            if (typeof updateSkinInfoDisplay === 'function') {
+            if (!isAtlasEditor && typeof updateSkinInfoDisplay === 'function') {
                 updateSkinInfoDisplay();
             }
             syncStartupPlayerControls();
@@ -13686,7 +13711,7 @@ void primeDefaultSkin();
                 syncNotesStateWithTime(currentTimeMs);
             }
             drawFrame();
-            if (typeof refreshSkinEditorAfterSkinImport === 'function') {
+            if (!isAtlasEditor && typeof refreshSkinEditorAfterSkinImport === 'function') {
                 refreshSkinEditorAfterSkinImport();
             }
         }
@@ -13730,6 +13755,7 @@ void primeDefaultSkin();
 
         async function routeDroppedFile(file) {
             if (!file) return false;
+            if (isAtlasEditor) return window.AtlasWorkspace.drop(file);
             if (isSkinLoading) {
                 showToast('请稍候', '正在读取皮肤或谱面，请等待当前任务完成。');
                 return false;
@@ -13770,25 +13796,29 @@ void primeDefaultSkin();
             const requiredDefaultButtons = document.querySelectorAll('[data-skin-source-action="default"]');
             const requiredBeatmapButtons = document.querySelectorAll('[data-startup-required-action="beatmap"]');
 
-            if (importBeatmapBtn && ui.osz) {
-                importBeatmapBtn.onclick = () => ui.osz.click();
+            const chartInput = isAtlasEditor ? document.getElementById('atlasChartInput') : ui.osz;
+            const packInput = isAtlasEditor ? document.getElementById('zipInput') : ui.osk;
+            const useDefault = () => isAtlasEditor ? window.AtlasWorkspace.startDefault()
+                : startFromDefaultSkin({ skipConfirm: true, startupSelection: true });
+            if (importBeatmapBtn && chartInput) {
+                importBeatmapBtn.onclick = () => chartInput.click();
             }
-            if (importSkinBtn && ui.osk) {
-                importSkinBtn.onclick = () => ui.osk.click();
+            if (importSkinBtn && packInput) {
+                importSkinBtn.onclick = () => packInput.click();
             }
             if (defaultSkinBtn) {
                 defaultSkinBtn.onclick = async () => {
                     defaultSkinBtn.disabled = true;
                     try {
-                        await startFromDefaultSkin({ skipConfirm: true, startupSelection: true });
+                        await useDefault();
                     } finally {
                         defaultSkinBtn.disabled = false;
                     }
                 };
             }
-            if (ui.osk) {
+            if (packInput) {
                 requiredImportButtons.forEach((button) => {
-                    button.onclick = () => ui.osk.click();
+                    button.onclick = () => packInput.click();
                 });
             }
             if (requiredDefaultButtons.length > 0) {
@@ -13796,7 +13826,7 @@ void primeDefaultSkin();
                     button.onclick = async () => {
                         requiredDefaultButtons.forEach((item) => { item.disabled = true; });
                         try {
-                            await startFromDefaultSkin({ skipConfirm: true, startupSelection: true });
+                            await useDefault();
                         } finally {
                             requiredDefaultButtons.forEach((item) => { item.disabled = false; });
                         }
@@ -13806,7 +13836,7 @@ void primeDefaultSkin();
             if (requiredBeatmapButtons.length > 0) {
                 requiredBeatmapButtons.forEach((button) => {
                     button.onclick = () => {
-                        if (ui.osz) ui.osz.click();
+                        if (chartInput) chartInput.click();
                     };
                 });
             }
@@ -13918,7 +13948,7 @@ void primeDefaultSkin();
 
         if (ui.speedRange) {
             ui.speedRange.addEventListener('input', (e) => {
-                scrollSpeed = Math.max(1, Math.min(40, Math.round(parseFloat(e.target.value)) || 1));
+                scrollSpeed = isAtlasEditor ? Number(e.target.value) : Math.max(1, Math.min(40, Math.round(parseFloat(e.target.value)) || 1));
                 if (ui.speedText) ui.speedText.innerText = String(scrollSpeed);
                 updateSpeedFill(scrollSpeed);
                 drawFrame();
@@ -14089,7 +14119,13 @@ void primeDefaultSkin();
                     { version: bm.data.metadata.version }
                 );
             }
-            ui.stats.keys.innerText = bm.stats.keys + 'K';
+            if (isAtlasEditor) {
+                const native = !!bm.data.atlasNotes;
+                const card = ui.stats.keys.parentElement;
+                card.querySelector('.diff-stat-lbl').textContent = native ? '轨道' : '键数';
+                card.title = native ? 'OpenSekai 轨道数' : 'Mania 键数';
+            }
+            ui.stats.keys.innerText = bm.data.atlasNotes ? String(bm.stats.keys) : bm.stats.keys + 'K';
             ui.stats.notes.innerText = bm.stats.notes;
             ui.stats.holds.innerText = bm.stats.holds;
             const secs = Math.floor(bm.stats.lengthMs / 1000);
@@ -14159,7 +14195,7 @@ void primeDefaultSkin();
             const currentIdx = parseInt(ui.diff.value, 10) || 0;
             const currentBm = beatmaps[currentIdx] || beatmaps[0];
             if (ui.diffLabel && currentBm && currentBm.data && currentBm.data.metadata) {
-                ui.diffLabel.textContent = `[${currentBm.data.metadata.version}] (${currentBm.stats.keys}K) ▾`;
+                ui.diffLabel.textContent = `[${currentBm.data.metadata.version}] (${currentBm.stats.keys}${currentBm.data.atlasNotes ? ' 轨' : 'K'}) ▾`;
             }
 
             beatmaps.forEach((bm, idx) => {
@@ -14171,7 +14207,7 @@ void primeDefaultSkin();
                 iconSpan.className = 'icon';
                 const badge = document.createElement('span');
                 badge.className = 'diff-badge-icon';
-                badge.textContent = `${bm.stats.keys}K`;
+                badge.textContent = `${bm.stats.keys}${bm.data.atlasNotes ? " 轨" : "K"}`;
                 iconSpan.appendChild(badge);
 
                 const itemText = document.createElement('div');
@@ -14188,7 +14224,7 @@ void primeDefaultSkin();
                 const m = Math.floor(durationSec / 60);
                 const s = durationSec % 60;
                 const durStr = `${m}:${s < 10 ? '0' : ''}${s}`;
-                desc.textContent = `${bm.stats.keys} 键 | 音符: ${bm.stats.notes || 0} | 长条: ${bm.stats.holds || 0} | 时长: ${durStr}`;
+                desc.textContent = `${bm.stats.keys} ${bm.data.atlasNotes ? '轨' : '键'} | 音符: ${bm.stats.notes || 0} | 长条: ${bm.stats.holds || 0} | 时长: ${durStr}`;
 
                 itemText.appendChild(title);
                 itemText.appendChild(desc);
@@ -14270,7 +14306,7 @@ void primeDefaultSkin();
             setPlayPauseUi(true);
             animationId = requestAnimationFrame(drawFrame);
             resumeStoryboardPlayback();
-            if (typeof resumeManiaHitsoundPlayback === 'function') {
+            if (!isAtlasEditor && typeof resumeManiaHitsoundPlayback === 'function') {
                 void resumeManiaHitsoundPlayback();
             }
 
@@ -14365,8 +14401,9 @@ void primeDefaultSkin();
             } catch (_) {}
             syncNotesStateWithTime(targetTime * 1000);
 
-            // 拖动到哪里就直接在哪个位置开始播放
-            playAudioAndBeatmap();
+            // Atlas authors scrub a paused frame to edit positions directly on the canvas.
+            if (isAtlasEditor && !isPlaying) drawFrame();
+            else playAudioAndBeatmap();
         }
 
         if (ui.progressRange) {
@@ -26420,7 +26457,7 @@ void primeDefaultSkin();
             syncSkinEditingAvailabilityUI();
             modal.classList.add('active');
             bringFloatingWindowToFront('skin-editor');
-            if (!isSkinEditingWorkspaceReady()) return true;
+            if (isAtlasEditor || !isSkinEditingWorkspaceReady()) return true;
             updateSkinEditorKeyPills();
             renderSkinEditorParams();
             return true;
@@ -28689,6 +28726,7 @@ void primeDefaultSkin();
         }
 
         function activateTab(tabId, options = {}) {
+            if (isAtlasEditor) window.AtlasScene?.textureDraft(null);
             const nextTab = getTabById(tabId);
             if (!nextTab) return false;
             if (!options.force && nextTab.id === activeTabId) {
@@ -30364,6 +30402,7 @@ void primeDefaultSkin();
         let textureEditorCloseToken = 0;
 
         function finalizeEditorClose(options = {}) {
+            if (isAtlasEditor) window.AtlasScene?.textureDraft(null);
             for (const tab of tabs) {
                 if (tab.kind === 'texture') clearEditorStateTimers(tab.state);
             }
@@ -32725,7 +32764,7 @@ void primeDefaultSkin();
             if (applyBtn) {
                 applyBtn.textContent = keyImageMenuAvailable
                     ? '保存当前轨道'
-                    : '保存到皮肤';
+                    : (isAtlasEditor ? '保存到资源包' : '保存到皮肤');
             }
             if (applyMenuBtn) {
                 applyMenuBtn.disabled = !keyImageMenuAvailable;
@@ -34761,6 +34800,10 @@ void primeDefaultSkin();
 
         function installFramesToStores(frames, selected, options = {}) {
             if (!selected || !frames || frames.length === 0) return null;
+            if (isAtlasEditor && selected.librarySource?.atlasBlob) {
+                window.AtlasScene?.textureDraft(selected.librarySource, frames[0]);
+                return frames[0];
+            }
             if (selected.kind === 'library') {
                 return installTextureLibraryFramesToStores(frames, selected, options);
             }
@@ -35515,6 +35558,13 @@ void primeDefaultSkin();
             if (!framesToSave || framesToSave.length === 0 || !framesToSave[0]) {
                 throw new Error('无法生成要保存的贴图');
             }
+            if (isAtlasEditor && state.selected.librarySource?.atlasBlob) {
+                const savedTab = getActiveTab();
+                await window.AtlasWorkspace.saveTexture(state.selected.librarySource, framesToSave[0]);
+                removeTab(savedTab.id, { restorePreview: false });
+                if (!tabs.some(tab => tab.kind === 'texture')) finalizeEditorClose({ restoreSnapshot: false });
+                return true;
+            }
             state.previewFrames = framesToSave;
             const savePlan = await resolveTextureEditSavePlan(state.selected, options);
             if (!savePlan) return false;
@@ -36034,6 +36084,9 @@ void primeDefaultSkin();
             }
 
             removeTab(tab.id, { restorePreview: true });
+            if (isAtlasEditor && !tabs.some(item => item.kind === 'texture')) {
+                finalizeEditorClose({ restoreSnapshot: false });
+            }
             return true;
         }
 
@@ -38530,18 +38583,22 @@ void primeDefaultSkin();
 
         configureAppleTouchFileInputs();
         initLeftPanelUI();
-        updateSkinInfoDisplay();
-        loadDefaultSkin();
-        // 初始化可视化皮肤参数编辑器系统
-        initSkinEditorUI();
-        // 初始化启动阶段谱面 / 皮肤选择面板与拖拽上传
+        if (isAtlasEditor) {
+            initSkinEditorDialogUI();
+            initTextureImageEditorUI();
+        } else {
+            updateSkinInfoDisplay();
+            loadDefaultSkin();
+            // 初始化可视化皮肤参数编辑器系统
+            initSkinEditorUI();
+            // 初始化贴图拉伸规则帮助说明弹窗
+            initHelpModalUI();
+            // 初始化关于、版权与第三方许可弹窗
+            initAboutModalUI();
+            // 保存初始皮肤快照
+            saveInitialSkinSnapshot();
+        }
         initStartupActionsUI();
-        // 初始化贴图拉伸规则帮助说明弹窗
-        initHelpModalUI();
-        // 初始化关于、版权与第三方许可弹窗
-        initAboutModalUI();
-        // 保存初始皮肤快照
-        saveInitialSkinSnapshot();
         // 初始化时立即同步画布像素与显示视口尺寸
         syncCanvasSize();
         requestAnimationFrame(syncCanvasSize);
@@ -38554,6 +38611,7 @@ void primeDefaultSkin();
 // ============================================================================
 
         (function initUnsavedExitPrompt() {
+            if (isAtlasEditor) return;
             const desktop = window.skinEditorDesktop;
             if (!desktop || typeof desktop.onCloseRequested !== 'function' || typeof desktop.allowClose !== 'function') {
                 return;
@@ -40361,7 +40419,7 @@ void primeDefaultSkin();
             }
 
             function installBridge() {
-                if (bridgeInstalled ||
+                if (isAtlasEditor || bridgeInstalled ||
                     !window.skinEditorAgentBridge ||
                     typeof window.skinEditorAgentBridge.onRequest !== 'function') {
                     return;

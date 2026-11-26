@@ -10,6 +10,7 @@ const outputDir = path.join(root, 'site');
 
 const files = [
   'index.html',
+  'mania.html',
   'googled9f619fe06c64c49.html',
   'LICENSE',
   'THIRD_PARTY_NOTICES.md',
@@ -21,7 +22,8 @@ const files = [
 ];
 
 const directories = [
-  ['assets', 'assets']
+  ['assets', 'assets'],
+  ['src/atlas', 'src/atlas']
 ];
 
 function runSyncChecks() {
@@ -95,17 +97,15 @@ for (const [sourceRelative, targetRelative] of directories) {
   await cp(sourcePath, targetPath, { recursive: true });
 }
 
-const [cssHash, jsHash] = await Promise.all([
-  shortContentHash(path.join(outputDir, 'src/css/style.css')),
-  shortContentHash(path.join(outputDir, 'src/js/bundle.js'))
-]);
-
-const indexTargetPath = path.join(outputDir, 'index.html');
-const indexHtml = await readFile(indexTargetPath, 'utf8');
-const versionedHtml = indexHtml
-  .replace(/src\/css\/style\.css(?:\?v=[^"']*)?/, `src/css/style.css?v=${cssHash}`)
-  .replace(/src\/js\/bundle\.js(?:\?v=[^"']*)?/, `src/js/bundle.js?v=${jsHash}`);
-await writeFile(indexTargetPath, versionedHtml, 'utf8');
+for (const page of ['index.html', 'mania.html']) {
+  const target = path.join(outputDir, page);
+  let html = await readFile(target, 'utf8');
+  for (const match of html.matchAll(/(?:src|href)="(src\/[\w./-]+\.(?:css|js))(?:\?v=[^"]*)?"/g)) {
+    const hash = await shortContentHash(path.join(outputDir, match[1]));
+    html = html.replace(match[0], match[0].split('=')[0] + '="' + match[1] + '?v=' + hash + '"');
+  }
+  await writeFile(target, html, 'utf8');
+}
 
 await writeFile(path.join(outputDir, '_headers'), [
   '/*',
@@ -118,6 +118,9 @@ await writeFile(path.join(outputDir, '_headers'), [
   '  Cache-Control: no-cache',
   '',
   '/index.html',
+  '  Cache-Control: no-cache',
+  '',
+  '/mania.html',
   '  Cache-Control: no-cache',
   '',
   '/src/*',

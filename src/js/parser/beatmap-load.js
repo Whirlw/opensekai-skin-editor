@@ -49,12 +49,17 @@
                 }
             }
 
+            if (isAtlasEditor && window.AtlasCharts) {
+                AtlasCharts.prepareAudio(bmInfo, currentOszZip);
+            }
+
             // 2. 加载当前难度背景图 (仅在画布内部渲染，页面整体背景保持统一深灰)
             const bgFileKey = currentOszZip ? getBeatmapBackgroundKey(currentOszZip, bmInfo) : null;
-            if (bgFileKey) {
+            if (bgFileKey || bmInfo.atlasDemo) {
                 try {
-                    const bgBlob = await currentOszZip.file(bgFileKey).async("blob");
-                    const bgUrl = URL.createObjectURL(bgBlob);
+                    const bgUrl = bgFileKey
+                        ? URL.createObjectURL(await currentOszZip.file(bgFileKey).async("blob"))
+                        : null;
                     // 页面外层背景保持纯净深灰，不展示曲绘
                     if (pageBgUrl) {
                         try { URL.revokeObjectURL(pageBgUrl); } catch (_) { }
@@ -84,10 +89,11 @@
                                 drawFrame();
                                 resolve();
                             };
-                            nextImg.src = bgUrl;
+                            if (bgFileKey) nextImg.src = bgUrl;
+                            else AtlasImages.attach(nextImg, 'background/demo-jacket.png');
                         });
                     } finally {
-                        try { URL.revokeObjectURL(bgUrl); } catch (_) { }
+                        if (bgFileKey) URL.revokeObjectURL(bgUrl);
                     }
                 } catch (e) {
                     console.warn("加载难度背景图异常:", e);
@@ -169,7 +175,7 @@
                 };
             }).sort((a, b) => a.startTime - b.startTime);
 
-            if (typeof prepareManiaHitsoundPlayback === 'function') {
+            if (!isAtlasEditor && typeof prepareManiaHitsoundPlayback === 'function') {
                 await prepareManiaHitsoundPlayback();
             }
 

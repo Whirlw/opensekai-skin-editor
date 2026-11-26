@@ -7,7 +7,7 @@ const RED_PIXEL_PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z1S8AAAAASUVORK5CYII=';
 
 async function bootDefaultWorkspace(page) {
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => window.skinAgentSession &&
       typeof skinAgentSession.applyOperations === 'function' &&
@@ -176,7 +176,7 @@ function createMinimalWavBase64() {
 }
 
 test('工作区未就绪时，同步转异步的 Agent 方法应等待并拒绝为 EDITOR_NOT_READY', async ({ page }) => {
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(() => window.skinAgentSession && typeof skinAgentSession.dispatch === 'function');
 
   const results = await page.evaluate(async (wavBase64) => {

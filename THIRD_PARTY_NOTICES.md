@@ -14,7 +14,7 @@
 
 | 组件 | 版本 | 许可 | 用途 | 上游 |
 | --- | --- | --- | --- | --- |
-| JSZip | 3.10.1 | MIT（自 MIT / GPLv3 双许可中选择 MIT） | `.osz` / `.osk` 压缩包读写 | https://github.com/Stuk/jszip |
+| JSZip | 3.10.1 | MIT（自 MIT / GPLv3 双许可中选择 MIT） | Atlas ZIP、`.osz` / `.osk` 压缩包读写 | https://github.com/Stuk/jszip |
 | UTIF.js | 3.1.0 | MIT | TIFF 及伪装 PNG 图像解码 | https://github.com/photopea/UTIF.js |
 | Feather Icons | 4.x | MIT | 顶栏、弹窗与播放器按钮的内联 SVG 图标 | https://github.com/feathericons/feather |
 | FFmpeg LGPL shared（Windows x64） | n8.1.3-16-ge0a878dd70 | **LGPL-3.0-or-later** | 本机视频回落转码，输出 VP8/WebM | https://github.com/BtbN/FFmpeg-Builds |
@@ -263,3 +263,33 @@ SOFTWARE.
 osu!、osu!mania 及相关标识是 ppy Pty Ltd 的商标或注册商标。本项目是非官方
 第三方工具，与 ppy Pty Ltd 不存在隶属、赞助或背书关系，也不代表 osu! 官方
 立场。项目管理方不对使用本工具产生的任何后果负责。
+
+## OpenSekai Atlas
+
+预览使用 OpenSekai 的音符、背景、HUD 与特效图集、游戏音效、预制体布局和动画曲线。内置的图集由上游原图重新打包。默认舞台来自 Background2DView 预制体，演示谱封面来自上游 Tools/fixtures/baseline_tap/jacket.png。上游将随项目分发的美术与音频登记为自制或 CC0。音频的逐项来源见内置署名表。[绘制与素材基线 d0924f7](https://github.com/Whirlw/opensekai-atlas/tree/d0924f7a55f40dd9b8ff902dc3b37ef7987283b5) · [素材来源清单](https://github.com/Whirlw/opensekai-atlas/blob/d0924f7a55f40dd9b8ff902dc3b37ef7987283b5/docs/operations/asset-provenance.md) · [音效署名](assets/atlas/audio/CREDITS.md)
+
+槽位标识及测试样包来自 [OpenSekai Atlas](https://github.com/Whirlw/opensekai-atlas/tree/e6a02b80f844eaeb5ad9a49b24732a4afdddaaf4)。
+
+```text
+MIT License
+
+Copyright (c) 2026 Open Sekai Community contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test');
 
 test('关于弹窗展示版本、版权与第三方许可', async ({ page }) => {
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(() => typeof window.APP_INFO !== 'undefined');
 
   await expect(page.locator('#aboutModal')).toBeHidden();

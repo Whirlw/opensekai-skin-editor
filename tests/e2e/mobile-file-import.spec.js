@@ -12,7 +12,7 @@ test.use({
 });
 
 test('iPadOS 文件输入允许选择 .osz 并按扩展名校验', async ({ page }) => {
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof drawFrame === 'function' && typeof focusParameter === 'function',
     null,

@@ -13,7 +13,7 @@ test('从已有贴图导入会改写路径且不复制图片', async ({ page }) 
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof textureImageEditorUi !== 'undefined' && typeof textureExistingPickerUi !== 'undefined',
     null,
@@ -96,7 +96,7 @@ test('从已有贴图导入站内自建贴图后可撤回路径', async ({ page 
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof textureImageEditorUi !== 'undefined' &&
       typeof textureExistingPickerUi !== 'undefined' &&
@@ -181,7 +181,7 @@ test('菜单缩略图导入图片后可用贴图编辑器撤回按钮恢复', as
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof textureImageEditorUi !== 'undefined' && typeof triggerTextureUpload === 'function',
     null,
@@ -217,7 +217,7 @@ test('关闭贴图编辑窗口后引用已有贴图仍然生效', async ({ page 
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof textureImageEditorUi !== 'undefined' && typeof textureExistingPickerUi !== 'undefined',
     null,
@@ -297,7 +297,7 @@ test('从默认皮肤开始时引用和全部贴图能正确列出默认皮肤�
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof textureImageEditorUi !== 'undefined' && typeof textureExistingPickerUi !== 'undefined',
     null,
@@ -367,7 +367,7 @@ test('默认皮肤引用已有 KeyImage 不会同步替换 KeyImageD', async ({ 
     if (message.type() === 'error') errors.push(`console: ${message.text()}`);
   });
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof textureImageEditorUi !== 'undefined' && typeof textureExistingPickerUi !== 'undefined',
     null,

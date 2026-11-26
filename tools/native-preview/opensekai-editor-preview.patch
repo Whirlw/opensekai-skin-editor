@@ -1,0 +1,202 @@
+diff --git a/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs b/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs
+index 9ca89e0..de3bfee 100644
+--- a/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs
++++ b/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs
+@@ -40,6 +40,8 @@ namespace OpenSekai.EditorTools.Screenshots
+         private static readonly ManualMotionDispatcher _motionClock = new ManualMotionDispatcher();
+ 
+         private ShotRequest _request;
++        private string _previewStoreRoot;
++        private string _previewDigest;
+         private readonly List<ShotReport> _reports = new List<ShotReport>();
+         private Action<RunReport> _onDone;
+         private GameObject _host;
+@@ -142,6 +144,8 @@ namespace OpenSekai.EditorTools.Screenshots
+                 sampleLibrary = _sampleLibraryReady,
+                 screenWidth = Screen.width,
+                 screenHeight = Screen.height,
++                editorPreviewId = _request.editorPreview?.id,
++                materialPackDigest = _previewDigest,
+                 shots = _reports
+             };
+             File.WriteAllText(Path.Combine(_request.outDir, "report.json"), JsonConvert.SerializeObject(report, Formatting.Indented));
+@@ -185,6 +189,13 @@ namespace OpenSekai.EditorTools.Screenshots
+             }
+ 
+             yield return LeaveLive();
++            if (_previewStoreRoot != null)
++            {
++                try { if (Directory.Exists(_previewStoreRoot)) Directory.Delete(_previewStoreRoot, true); }
++                catch (IOException e) { Debug.LogWarning("Temporary preview pack: " + e.Message); }
++                catch (UnauthorizedAccessException e) { Debug.LogWarning("Temporary preview pack: " + e.Message); }
++                _previewStoreRoot = null;
++            }
+             StopMotionClock();
+             Time.captureDeltaTime = _previousDelta;
+         }
+@@ -889,20 +900,58 @@ namespace OpenSekai.EditorTools.Screenshots
+             }
+         }
+ 
++        private async UniTask<MaterialPackStore> PrepareEditorPreview(ShotRequest.EditorPackPreview preview)
++        {
++            _previewStoreRoot = Path.Combine(Application.temporaryCachePath, "OpenSekaiPreview", Guid.NewGuid().ToString("N"));
++            var store = new MaterialPackStore(_previewStoreRoot);
++            var pack = await store.ImportAsync(Path.Combine(preview.Directory, "pack.zip"));
++            if (pack.PackId != preview.packId) throw new InvalidDataException("Resource pack ID differs from the request.");
++            var config = new OpenSekai.MaterialPacks.MaterialPackConfiguration();
++            foreach (var item in preview.categories)
++            {
++                var selection = config.Get(item.Key);
++                selection.Groups.AddRange(item.Value.Groups.Select(pack.GroupReference));
++                foreach (var slot in item.Value.Overrides)
++                    selection.Overrides.Add(slot.Key, slot.Value == null ? null : pack.GroupReference(slot.Value));
++            }
++            store.SaveConfiguration(config, store.List().Revision);
++            _previewDigest = pack.Digest;
++            return store;
++        }
++
++        private OpenSekai.Shared.Settings.PlaybackSettingsSnapshot PreviewSettings(ShotRequest.EditorPackPreview preview)
++        {
++            var settings = new OpenSekai.Shared.Settings.LiveSettingsStore(Path.Combine(_previewStoreRoot, "settings.json"));
++            var live = settings.Load();
++            live.NoteSpeed = preview.noteSpeed;
++            live.Brightness = live.MovieBrightness = preview.brightness;
++            return settings.CaptureSnapshot();
++        }
++
+         private IEnumerator StartLive(Shot shot, bool infoPage, string finishAnimation)
+         {
+             yield return WaitForLibrary();
+             string directory = ResolvePackage(shot.package);
+             PlayStartResult result = null;
+             Exception error = null;
++            MaterialPackStore store = null;
++            OpenSekai.Shared.Settings.PlaybackSettingsSnapshot settings = null;
++            if (_request.editorPreview != null)
++            {
++                yield return PrepareEditorPreview(_request.editorPreview).ToCoroutine(s => store = s, e => error = e);
++                if (error != null) throw new InvalidOperationException("Preview pack could not be prepared.", error);
++                settings = PreviewSettings(_request.editorPreview);
++            }
+             yield return PlayService.Instance
+-                .StartAsync(new PlayRequest(directory, true, SceneManager.Scene.Library), CancellationToken.None)
++                .StartAsync(new PlayRequest(directory, true, SceneManager.Scene.Library), CancellationToken.None, null, store, settings)
+                 .ToCoroutine(r => result = r, e => error = e);
+             if (error != null || result == null || !result.Started)
+             {
+                 throw new InvalidOperationException("The live did not start: " + (error?.Message ?? result?.Message));
+             }
+ 
++            if (_request.editorPreview != null && result.MaterialPackDiagnostics.Count > 0)
++                throw new InvalidDataException(string.Join(" / ", result.MaterialPackDiagnostics));
+             FreeLiveBootData boot = UserDataManager.Instance.FreeLiveBootData;
+             if (!string.IsNullOrWhiteSpace(shot.difficulty))
+             {
+@@ -1151,6 +1200,8 @@ namespace OpenSekai.EditorTools.Screenshots
+         public bool sampleLibrary;
+         public int screenWidth;
+         public int screenHeight;
++        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string editorPreviewId;
++        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string materialPackDigest;
+         public List<ShotReport> shots;
+     }
+ 
+diff --git a/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotSession.cs b/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotSession.cs
+index dd252c6..3e23150 100644
+--- a/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotSession.cs
++++ b/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotSession.cs
+@@ -162,6 +162,16 @@ namespace OpenSekai.EditorTools.Screenshots
+             }
+         }
+ 
++        // A separate entry point also prevents an older checkout ignoring editorPreview and capturing its active pack.
++        public static void CaptureMaterialPreviewFromCommandLine()
++        {
++            var args = Environment.GetCommandLineArgs();
++            int at = Array.IndexOf(args, "-shotRequest");
++            if (at < 0 || at + 1 >= args.Length || ShotRequest.Load(args[at + 1]).editorPreview == null)
++                throw new InvalidDataException("A material preview request is required.");
++            CaptureFromCommandLine();
++        }
++
+         [MenuItem("OpenSekai/Screenshots/Capture Sample Set (2800x1272)", priority = 300)]
+         private static void CaptureSamplePhone() => StartSample(2800, 1272);
+ 
+diff --git a/Assets/Game/Editor/OpenSekai/Screenshots/ShotRequest.cs b/Assets/Game/Editor/OpenSekai/Screenshots/ShotRequest.cs
+index 7a30e86..c046c0b 100644
+--- a/Assets/Game/Editor/OpenSekai/Screenshots/ShotRequest.cs
++++ b/Assets/Game/Editor/OpenSekai/Screenshots/ShotRequest.cs
+@@ -25,6 +25,18 @@ namespace OpenSekai.EditorTools.Screenshots
+         /// <summary>Quit the editor when done (used when the script launched the editor itself).</summary>
+         public bool quitWhenDone;
+ 
++        public EditorPackPreview editorPreview;
++
++        public sealed class EditorPackPreview
++        {
++            public string id;
++            public string packId;
++            public Dictionary<string, OpenSekai.MaterialPacks.MaterialPresetCategory> categories;
++            public float noteSpeed = 6f;
++            public float brightness = 1f;
++            [JsonIgnore] internal string Directory;
++        }
++
+         public List<Shot> shots = new List<Shot>();
+ 
+         public static ShotRequest Load(string path)
+@@ -34,6 +46,19 @@ namespace OpenSekai.EditorTools.Screenshots
+             {
+                 throw new InvalidDataException("Empty screenshot request: " + path);
+             }
++            if (request.editorPreview != null)
++            {
++                var preview = request.editorPreview;
++                if (!Guid.TryParse(preview.id, out _) || string.IsNullOrWhiteSpace(preview.packId) ||
++                    preview.categories == null || !(preview.noteSpeed >= 1 && preview.noteSpeed <= 12) ||
++                    !(preview.brightness >= 0 && preview.brightness <= 1) ||
++                    request.shots == null || request.shots.Count != 1 ||
++                    request.shots[0]?.kind is not ("live" or "finish"))
++                    throw new InvalidDataException("Invalid editor frame request.");
++                preview.Directory = Path.GetDirectoryName(Path.GetFullPath(path));
++                request.shots[0].package = Path.Combine(preview.Directory, "song");
++                request.outDir = Path.Combine(preview.Directory, "frames");
++            }
+             request.Normalize();
+             return request;
+         }
+diff --git a/Assets/Game/Runtime/OpenSekai/App/Playback/PlayService.cs b/Assets/Game/Runtime/OpenSekai/App/Playback/PlayService.cs
+index 7cb4e03..9243806 100644
+--- a/Assets/Game/Runtime/OpenSekai/App/Playback/PlayService.cs
++++ b/Assets/Game/Runtime/OpenSekai/App/Playback/PlayService.cs
+@@ -70,8 +70,12 @@ namespace OpenSekai.App.Playback
+             Instance.ReleaseStartLock();
+         }
+ 
+-        public async UniTask<PlayStartResult> StartAsync(
+-            PlayRequest request, CancellationToken cancellationToken, Action<string> progress = null)
++        public UniTask<PlayStartResult> StartAsync(
++            PlayRequest request, CancellationToken cancellationToken, Action<string> progress = null) =>
++            StartAsync(request, cancellationToken, progress, null, null);
++
++        internal async UniTask<PlayStartResult> StartAsync(PlayRequest request, CancellationToken cancellationToken,
++            Action<string> progress, MaterialPackStore previewStore, PlaybackSettingsSnapshot previewSettings)
+         {
+             if (IsStarting)
+             {
+@@ -109,10 +113,10 @@ namespace OpenSekai.App.Playback
+                 }
+ 
+                 SongPackage cached = temporary?.Metadata ?? _packages.FindCachedItem(request.PackageDirectory)?.Entry;
+-                PlaybackSettingsSnapshot settings = _settings.CaptureSnapshot();
+-                if (_materialStore != null)
++                PlaybackSettingsSnapshot settings = previewSettings ?? _settings.CaptureSnapshot();
++                if (previewStore != null || _materialStore != null)
+                 {
+-                    try { material = new MaterialAudioPreparation(_materialStore()); }
++                    try { material = new MaterialAudioPreparation(previewStore ?? _materialStore()); }
+                     catch (Exception e) when (e is IOException or InvalidDataException or JsonException or UnauthorizedAccessException)
+                     {
+                         materialDiagnostics.Add("资源包索引：" + e.Message);

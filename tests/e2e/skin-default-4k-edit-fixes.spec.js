@@ -10,7 +10,7 @@ async function bootDefaultSkin(page) {
   page.on('console', (message) => {
     if (message.type === 'error') errors.push(`console: ${message.text()}`);
   });
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.setInputFiles('#oszInput', BEATMAP);
   await page.waitForFunction(() => isStartupBeatmapReady() && beatmaps.length > 0, null, { timeout: 30000 });
   await page.click('#startupUseDefaultSkinBtn');

@@ -60,7 +60,7 @@ test('导出 skin.ini 用生成值覆盖，并按原顺序保留生成结果里�
   fs.writeFileSync(skinPath, await zip.generateAsync({ type: 'nodebuffer' }));
 
   try {
-    await page.goto('/index.html');
+    await page.goto('/mania.html');
     await page.waitForFunction(() => typeof buildExportedSkinIniText === 'function', null, { timeout: 30000 });
     await page.setInputFiles('#oskInput', skinPath);
     await page.waitForFunction(() => isSkinLoading === false, null, { timeout: 30000 });

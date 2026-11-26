@@ -1,6 +1,6 @@
 # JavaScript Module Index
 
-All files are classic scripts loaded in order from `index.html`. They share the
+All files are classic scripts loaded in order from `mania.html`. They share the
 global scope for `file://` compatibility; keep definitions and load-time calls
 ordered according to the groups below.
 

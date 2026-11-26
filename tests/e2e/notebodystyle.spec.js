@@ -4,7 +4,7 @@ test('NoteBodyStyle parsing and rendering respects osu! wiki specification', asy
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(e.message));
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof drawFrame === 'function' && typeof getManiaSkinConfig === 'function',
     null,
@@ -74,7 +74,7 @@ test('Percy LN ultra-long texture tiles at 1:1 scale from top without squishing'
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(e.message));
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(() => typeof drawFrame === 'function', null, { timeout: 30000 });
 
   // Load Kumakalerki.osk which contains a real 128x40000 Percy LN body texture
@@ -120,7 +120,7 @@ test('hold note body length stays fixed when head texture height changes', async
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(e.message));
 
-  await page.goto('/index.html');
+  await page.goto('/mania.html');
   await page.waitForFunction(
     () => typeof drawFrame === 'function' && typeof saveSkinAssetToStore === 'function',
     null,

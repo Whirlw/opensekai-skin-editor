@@ -35,6 +35,7 @@ const MIME_TYPES = {
 
 const DEFAULT_ALLOWED_EXACT_PATHS = new Set([
   'index.html',
+  'mania.html',
   'googled9f619fe06c64c49.html',
   'license',
   'third_party_notices.md',
@@ -44,6 +45,7 @@ const DEFAULT_ALLOWED_EXACT_PATHS = new Set([
 
 const DEFAULT_ALLOWED_PREFIXES = [
   'assets/',
+  'src/atlas/',
   'vendor/'
 ];
 
