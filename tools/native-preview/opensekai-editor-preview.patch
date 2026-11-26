@@ -368,3 +368,25 @@ index 7cb4e03..3d7afeb 100644
                  if (boot.Practice != null && !boot.ResolvePracticeRange(audioDuration))
                      return Result(PlayStartStatus.Failed, "练习片段超出谱面与歌曲的范围，请调整起止时间。");
                  boot.CustomMusicScoreKey = chartHash;
+diff --git a/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveBackgroundSkin.cs b/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveBackgroundSkin.cs
+index c7353a3..45252c1 100644
+--- a/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveBackgroundSkin.cs
++++ b/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveBackgroundSkin.cs
+@@ -42,2 +42,3 @@ namespace Sekai
+         private readonly Dictionary<Vector2, Sprite> _jackets = new();
++        private bool _needsMaskWarmup;
+         internal bool HasVisibleLayers => _planes.Count > 0;
+@@ -80,2 +81,3 @@ namespace Sekai
+             if (masks == null) return;
++            _needsMaskWarmup = true;
+             renderer.maskInteraction = SpriteMaskInteraction.VisibleInsideMask;
+@@ -124,2 +126,9 @@ namespace Sekai
+             SortingGroup.UpdateAllSortingGroups();
++            if (_needsMaskWarmup)
++            {
++                // A cold camera draw can miss the sprite stencil masks. Prime them before
++                // baking the texture that the live scene will sample.
++                _camera.Render();
++                _needsMaskWarmup = false;
++            }
+             _camera.Render();

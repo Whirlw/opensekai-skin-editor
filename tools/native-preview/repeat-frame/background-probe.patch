@@ -96,10 +96,10 @@ index 8cb887a..5cc5496 100644
          }
  
 diff --git a/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveBackgroundSkin.cs b/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveBackgroundSkin.cs
-index c7353a3..a1d6dcc 100644
+index 45252c1..1b3342f 100644
 --- a/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveBackgroundSkin.cs
 +++ b/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveBackgroundSkin.cs
-@@ -98,6 +98,10 @@ namespace Sekai
+@@ -100,6 +100,10 @@ namespace Sekai
              return plane;
          }
  
@@ -110,9 +110,9 @@ index c7353a3..a1d6dcc 100644
          internal void Render(RenderTexture target)
          {
              _camera.targetTexture = target;
-@@ -123,6 +127,9 @@ namespace Sekai
+@@ -132,6 +136,9 @@ namespace Sekai
+                 _needsMaskWarmup = false;
              }
-             SortingGroup.UpdateAllSortingGroups();
              _camera.Render();
 +#if UNITY_EDITOR
 +            Baked?.Invoke(_camera, target);

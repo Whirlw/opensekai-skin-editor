@@ -18,6 +18,13 @@ def save(path, value):
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
+def pixel_hash(path):
+    with Image.open(path) as image:
+        if image.format != "PNG" or image.mode != "RGBA":
+            raise ValueError(f"Expected RGBA PNG in {path}")
+        return hashlib.sha256(image.tobytes()).hexdigest()
+
+
 def difference(first, second):
     with Image.open(first) as left, Image.open(second) as right:
         for image in (left, right):

@@ -1,26 +1,17 @@
 """Compare five consecutive editor requests to the original single-frame RGBA references."""
 import argparse
-import hashlib
 import shutil
 import time
 import uuid
 import zipfile
 from pathlib import Path
 
-from PIL import Image
-from repeat_frame import difference, read, save, wait_for_report
+from repeat_frame import difference, pixel_hash, read, save, wait_for_report
 
 
 FRAME = "live_009.050s.png"
 STATES = (("original", "base"), ("repeat", "base"), ("edited", "green"),
           ("undo", "base"), ("redo", "green"))
-
-
-def pixel_hash(path):
-    with Image.open(path) as image:
-        if image.format != "PNG" or image.mode != "RGBA":
-            raise ValueError(f"Expected RGBA PNG in {path}")
-        return hashlib.sha256(image.tobytes()).hexdigest()
 
 
 def build_green(original, replacement, output):
