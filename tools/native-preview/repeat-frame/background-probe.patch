@@ -1,0 +1,122 @@
+diff --git a/Assets/Game/Editor/OpenSekai/Screenshots/BackgroundBakeProbe.cs b/Assets/Game/Editor/OpenSekai/Screenshots/BackgroundBakeProbe.cs
+new file mode 100644
+index 0000000..44699e1
+--- /dev/null
++++ b/Assets/Game/Editor/OpenSekai/Screenshots/BackgroundBakeProbe.cs
+@@ -0,0 +1,63 @@
++using System;
++using System.Collections.Generic;
++using System.IO;
++using System.Linq;
++using Newtonsoft.Json;
++using Sekai;
++using UnityEditor;
++using UnityEngine;
++using UnityEngine.Rendering;
++
++namespace OpenSekai.EditorTools.Screenshots
++{
++    internal sealed class BackgroundBakeProbe : IDisposable
++    {
++        private readonly List<object> bakes = new();
++
++        internal BackgroundBakeProbe() => LiveBackgroundComposition.Baked += Record;
++
++        public void Dispose() => LiveBackgroundComposition.Baked -= Record;
++
++        private void Record(Camera camera, RenderTexture target)
++        {
++            var root = camera.transform.parent;
++            bakes.Add(new {
++                frame = Time.frameCount, target.width, target.height,
++                format = target.graphicsFormat.ToString(), stencil = target.depthStencilFormat.ToString(),
++                anyShaderCompiling = ShaderUtil.anythingCompiling,
++                groups = root.GetComponentsInChildren<SortingGroup>().Select(g => new { g.name, g.sortingOrder }).ToArray(),
++                sprites = root.GetComponentsInChildren<SpriteRenderer>().Select(s => new {
++                    s.name, sprite = s.sprite?.name, texture = s.sprite?.texture?.name,
++                    mask = s.maskInteraction.ToString(), s.sortingOrder, shader = s.sharedMaterial?.shader?.name
++                }).ToArray(),
++                masks = root.GetComponentsInChildren<SpriteMask>().Select(m => new {
++                    m.name, sprite = m.sprite?.name, texture = m.sprite?.texture?.name,
++                    m.enabled, m.alphaCutoff, m.frontSortingOrder, m.backSortingOrder
++                }).ToArray()
++            });
++        }
++
++        internal void Save(ShotRequest request, string stem, RenderTexture target)
++        {
++            string prefix = Path.Combine(request.outDir, stem + "-background");
++            File.WriteAllText(prefix + ".json", JsonConvert.SerializeObject(
++                new { requestId = request.editorPreview.id, bakes }, Formatting.Indented));
++            if (target == null || !target.IsCreated()) return;
++            var previous = RenderTexture.active;
++            Texture2D texture = null;
++            try
++            {
++                RenderTexture.active = target;
++                texture = new Texture2D(target.width, target.height, TextureFormat.RGBA32, false, !target.sRGB);
++                texture.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0, false);
++                texture.Apply(false, false);
++                File.WriteAllBytes(prefix + ".png", texture.EncodeToPNG());
++            }
++            finally
++            {
++                RenderTexture.active = previous;
++                if (texture != null) UnityEngine.Object.Destroy(texture);
++            }
++        }
++    }
++}
+diff --git a/Assets/Game/Editor/OpenSekai/Screenshots/BackgroundBakeProbe.cs.meta b/Assets/Game/Editor/OpenSekai/Screenshots/BackgroundBakeProbe.cs.meta
+new file mode 100644
+index 0000000..4f64fd2
+--- /dev/null
++++ b/Assets/Game/Editor/OpenSekai/Screenshots/BackgroundBakeProbe.cs.meta
+@@ -0,0 +1,2 @@
++fileFormatVersion: 2
++guid: 12dd05e23b204909b7e5a154ea9dda4c
+diff --git a/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs b/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs
+index 8cb887a..5cc5496 100644
+--- a/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs
++++ b/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs
+@@ -673,6 +673,7 @@ namespace OpenSekai.EditorTools.Screenshots
+         {
+             float frame = CaptureStep(shot);
+ 
++            using var probe = _request.editorPreview == null ? null : new BackgroundBakeProbe();
+             StartMotionClock(frame);
+             yield return StartLive(shot, infoPage, null);
+             SoloLiveController controller = null;
+@@ -745,6 +746,7 @@ namespace OpenSekai.EditorTools.Screenshots
+                 }
+                 long captured = controller.CaptureTimeMs;
+                 CaptureFrame(shot, FileStem(shot, (float)seconds), "music " + (captured / 1000d).ToString("0.000") + "s", note, captured / 1000f);
++                probe?.Save(_request, FileStem(shot, (float)seconds), controller.BackgroundTexture);
+             }
+         }
+ 
+diff --git a/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveBackgroundSkin.cs b/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveBackgroundSkin.cs
+index c7353a3..a1d6dcc 100644
+--- a/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveBackgroundSkin.cs
++++ b/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveBackgroundSkin.cs
+@@ -98,6 +98,10 @@ namespace Sekai
+             return plane;
+         }
+ 
++#if UNITY_EDITOR
++        internal static event Action<Camera, RenderTexture> Baked;
++#endif
++
+         internal void Render(RenderTexture target)
+         {
+             _camera.targetTexture = target;
+@@ -123,6 +127,9 @@ namespace Sekai
+             }
+             SortingGroup.UpdateAllSortingGroups();
+             _camera.Render();
++#if UNITY_EDITOR
++            Baked?.Invoke(_camera, target);
++#endif
+         }
+ 
+         private static Vector2 Vector(float[] pair) => new(pair[0], pair[1]);

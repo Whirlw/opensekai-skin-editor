@@ -1,26 +1,96 @@
+diff --git a/Assets/Game/Editor/OpenSekai/Screenshots/PreviewMotionClock.cs b/Assets/Game/Editor/OpenSekai/Screenshots/PreviewMotionClock.cs
+new file mode 100644
+index 0000000..9936e34
+--- /dev/null
++++ b/Assets/Game/Editor/OpenSekai/Screenshots/PreviewMotionClock.cs
+@@ -0,0 +1,46 @@
++// Installed in the OpenSekai screenshot editor assembly.
++using System;
++using System.Collections.Generic;
++using LitMotion;
++
++namespace OpenSekai.EditorTools.Screenshots
++{
++    // LitMotion 2.0.2 starts a newly created runner at time zero. Reset keeps the
++    // runner registered. Recreate the cold session's tick order using reusable storage.
++    internal sealed class PreviewMotionClock : IMotionScheduler
++    {
++        private readonly Dictionary<Type, ManualMotionDispatcher> clocks = new();
++        private readonly List<ManualMotionDispatcher> active = new();
++        private double time;
++
++        public MotionHandle Schedule<TValue, TOptions, TAdapter>(ref MotionBuilder<TValue, TOptions, TAdapter> builder)
++            where TValue : unmanaged
++            where TOptions : unmanaged, IMotionOptions
++            where TAdapter : unmanaged, IMotionAdapter<TValue, TOptions>
++        {
++            var key = typeof((TValue, TOptions, TAdapter));
++            if (!clocks.TryGetValue(key, out var clock))
++            {
++                clock = new ManualMotionDispatcher();
++                clocks.Add(key, clock);
++            }
++            if (!active.Contains(clock)) active.Add(clock);
++            return clock.Scheduler.Schedule(ref builder);
++        }
++
++        public void Update(double step)
++        {
++            time += step;
++            int count = active.Count;
++            for (int i = 0; i < count; ++i)
++                active[i].Time = time;
++        }
++
++        public void Reset()
++        {
++            foreach (var clock in active) clock.Reset();
++            active.Clear();
++            time = 0;
++        }
++    }
++}
+diff --git a/Assets/Game/Editor/OpenSekai/Screenshots/PreviewMotionClock.cs.meta b/Assets/Game/Editor/OpenSekai/Screenshots/PreviewMotionClock.cs.meta
+new file mode 100644
+index 0000000..bc7c221
+--- /dev/null
++++ b/Assets/Game/Editor/OpenSekai/Screenshots/PreviewMotionClock.cs.meta
+@@ -0,0 +1,2 @@
++fileFormatVersion: 2
++guid: 26dabb3e12e64173aff3f342cc9ac245
 diff --git a/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs b/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs
-index 9ca89e0..de3bfee 100644
+index 9ca89e0..510dd09 100644
 --- a/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs
 +++ b/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs
-@@ -40,6 +40,8 @@ namespace OpenSekai.EditorTools.Screenshots
+@@ -39,7 +39,17 @@ namespace OpenSekai.EditorTools.Screenshots
+ 
          private static readonly ManualMotionDispatcher _motionClock = new ManualMotionDispatcher();
  
++        // Unity may enter Play Mode without reloading the scripting domain.
++        private static string _previewSession = Guid.NewGuid().ToString("N");
++        [UnityEditor.InitializeOnEnterPlayMode]
++        private static void EnterPlay(UnityEditor.EnterPlayModeOptions _) => _previewSession = Guid.NewGuid().ToString("N");
++
++        private static readonly PreviewMotionClock _previewClock = new PreviewMotionClock();
++        private IMotionScheduler ShotScheduler => _request.editorPreview == null ? _motionClock.Scheduler : _previewClock;
++
          private ShotRequest _request;
 +        private string _previewStoreRoot;
 +        private string _previewDigest;
          private readonly List<ShotReport> _reports = new List<ShotReport>();
          private Action<RunReport> _onDone;
          private GameObject _host;
-@@ -142,6 +144,8 @@ namespace OpenSekai.EditorTools.Screenshots
+@@ -142,6 +152,9 @@ namespace OpenSekai.EditorTools.Screenshots
                  sampleLibrary = _sampleLibraryReady,
                  screenWidth = Screen.width,
                  screenHeight = Screen.height,
 +                editorPreviewId = _request.editorPreview?.id,
++                editorPreviewSession = _request.editorPreview == null ? null : _previewSession,
 +                materialPackDigest = _previewDigest,
                  shots = _reports
              };
              File.WriteAllText(Path.Combine(_request.outDir, "report.json"), JsonConvert.SerializeObject(report, Formatting.Indented));
-@@ -185,6 +189,13 @@ namespace OpenSekai.EditorTools.Screenshots
+@@ -185,6 +198,13 @@ namespace OpenSekai.EditorTools.Screenshots
              }
  
              yield return LeaveLive();
@@ -34,7 +104,46 @@ index 9ca89e0..de3bfee 100644
              StopMotionClock();
              Time.captureDeltaTime = _previousDelta;
          }
-@@ -889,20 +900,58 @@ namespace OpenSekai.EditorTools.Screenshots
+@@ -819,18 +839,20 @@ namespace OpenSekai.EditorTools.Screenshots
+             }
+         }
+ 
+-        private static void StartMotionClock(float step)
++        private void StartMotionClock(float step)
+         {
+             Time.captureDeltaTime = step;
+-            LiveMotion.CaptureScheduler = _motionClock.Scheduler;
++            LiveMotion.CaptureScheduler = ShotScheduler;
+         }
+ 
+         internal static void StopMotionClock()
+         {
+-            if (LiveMotion.CaptureScheduler == _motionClock.Scheduler)
++            var scheduler = LiveMotion.CaptureScheduler;
++            if (scheduler == _previewClock || scheduler == _motionClock.Scheduler)
+             {
+                 LiveMotion.CaptureScheduler = null;
+-                _motionClock.Reset();
++                if (scheduler == _previewClock) _previewClock.Reset();
++                else _motionClock.Reset();
+                 _seededParticles.Clear();
+                 Time.captureDeltaTime = 0f;
+             }
+@@ -842,10 +864,11 @@ namespace OpenSekai.EditorTools.Screenshots
+             {
+                 return false;
+             }
+-            if (LiveMotion.CaptureScheduler == _motionClock.Scheduler)
++            if (LiveMotion.CaptureScheduler == ShotScheduler)
+             {
+                 // Tick once after gameplay updates and before rendering the current frame.
+-                _motionClock.Update(Time.captureDeltaTime);
++                if (LiveMotion.CaptureScheduler == _previewClock) _previewClock.Update(Time.captureDeltaTime);
++                else _motionClock.Update(Time.captureDeltaTime);
+                 SeedParticles();
+             }
+             return true;
+@@ -889,20 +912,58 @@ namespace OpenSekai.EditorTools.Screenshots
              }
          }
  
@@ -94,11 +203,12 @@ index 9ca89e0..de3bfee 100644
              FreeLiveBootData boot = UserDataManager.Instance.FreeLiveBootData;
              if (!string.IsNullOrWhiteSpace(shot.difficulty))
              {
-@@ -1151,6 +1200,8 @@ namespace OpenSekai.EditorTools.Screenshots
+@@ -1151,6 +1212,9 @@ namespace OpenSekai.EditorTools.Screenshots
          public bool sampleLibrary;
          public int screenWidth;
          public int screenHeight;
 +        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string editorPreviewId;
++        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string editorPreviewSession;
 +        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string materialPackDigest;
          public List<ShotReport> shots;
      }
@@ -167,8 +277,56 @@ index 7a30e86..c046c0b 100644
              request.Normalize();
              return request;
          }
+diff --git a/Assets/Game/Runtime/OpenSekai.Game/Data/FreeLiveBootData.cs b/Assets/Game/Runtime/OpenSekai.Game/Data/FreeLiveBootData.cs
+index 10f456f..d5b5c8b 100644
+--- a/Assets/Game/Runtime/OpenSekai.Game/Data/FreeLiveBootData.cs
++++ b/Assets/Game/Runtime/OpenSekai.Game/Data/FreeLiveBootData.cs
+@@ -67,6 +67,7 @@ namespace Sekai
+ 			MaterialAudio = null;
+ 		}
+ #if UNITY_EDITOR
++		public bool PackEditorPreview { get; set; }
+ 		internal int? ResultAnimationPreviewOverride { get; set; }
+ #endif
+ 
+diff --git a/Assets/Game/Runtime/OpenSekai.Game/Live/View/LaneView.cs b/Assets/Game/Runtime/OpenSekai.Game/Live/View/LaneView.cs
+index ee7c547..3135ec8 100644
+--- a/Assets/Game/Runtime/OpenSekai.Game/Live/View/LaneView.cs
++++ b/Assets/Game/Runtime/OpenSekai.Game/Live/View/LaneView.cs
+@@ -33,6 +33,17 @@ namespace Sekai
+ 			Apply(defaultJudgeLine, ref _judgeBaseline, MaterialLaneSlots.JUDGE_LINE, LiveConfig.JudgeLineAlpha, skin);
+ 		}
+ 
++#if UNITY_EDITOR
++		internal void OrderPreviewDividers()
++		{
++			// The reference first draw puts dividers in front when the prefab ties these layers.
++			if (defaultLaneLine != null && defaultJudgeLine != null &&
++				defaultLaneLine.sortingLayerID == defaultJudgeLine.sortingLayerID &&
++				defaultLaneLine.sortingOrder == defaultJudgeLine.sortingOrder)
++				defaultLaneLine.sortingOrder = defaultJudgeLine.sortingOrder + 1;
++		}
++#endif
++
+ 		private static void Apply(SpriteRenderer renderer, ref SpriteRendererBaseline baseline, string slot,
+ 			float alpha, LiveSpriteSkin skin)
+ 		{
+diff --git a/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveFrontView.cs b/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveFrontView.cs
+index 0b28c1e..aba718c 100644
+--- a/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveFrontView.cs
++++ b/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveFrontView.cs
+@@ -169,6 +169,9 @@ namespace Sekai.Live
+ 			noteShowRateView?.Setup(controller?.Settings);
+ 			consecutiveAutoLiveView?.Setup(OnConsecutiveAutoLivePause, OnConsecutiveAutoLiveResume, OnConsecutiveAutoLiveFinish, frontViewCamera);
+ 			laneView?.Setup(controller?.Settings, boot?.LaneSkin);
++#if UNITY_EDITOR
++			if (boot?.PackEditorPreview == true) laneView?.OrderPreviewDividers();
++#endif
+ 			SetupNotesView();
+ 			SetupTapEffect();
+ 			RefreshScreenDependentLayout(force: true);
 diff --git a/Assets/Game/Runtime/OpenSekai/App/Playback/PlayService.cs b/Assets/Game/Runtime/OpenSekai/App/Playback/PlayService.cs
-index 7cb4e03..9243806 100644
+index 7cb4e03..3d7afeb 100644
 --- a/Assets/Game/Runtime/OpenSekai/App/Playback/PlayService.cs
 +++ b/Assets/Game/Runtime/OpenSekai/App/Playback/PlayService.cs
 @@ -70,8 +70,12 @@ namespace OpenSekai.App.Playback
@@ -200,3 +358,13 @@ index 7cb4e03..9243806 100644
                      catch (Exception e) when (e is IOException or InvalidDataException or JsonException or UnauthorizedAccessException)
                      {
                          materialDiagnostics.Add("资源包索引：" + e.Message);
+@@ -154,6 +158,9 @@ namespace OpenSekai.App.Playback
+                 if (material != null) await material.PrepareAsync(materialDiagnostics, cancellationToken);
+                 PlaySession session = PlaySession.FromChart(request, entry, chart, config, settings, material?.Audio, material?.Combo, material?.Judgment, material?.HitFx, material?.Notes, material?.Lane, material?.Background, material?.Hud, material?.ResultFx);
+                 FreeLiveBootData boot = LegacyLiveBootAdapter.Create(session, _deckSelection.SelectedDeckId);
++#if UNITY_EDITOR
++                boot.PackEditorPreview = previewStore != null;
++#endif
+                 if (boot.Practice != null && !boot.ResolvePracticeRange(audioDuration))
+                     return Result(PlayStartStatus.Failed, "练习片段超出谱面与歌曲的范围，请调整起止时间。");
+                 boot.CustomMusicScoreKey = chartHash;
