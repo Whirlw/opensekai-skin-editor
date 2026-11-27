@@ -1,11 +1,6 @@
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
-const {
-  VIDEO_TRANSCODE_PATH,
-  handleVideoTranscodeRequest
-} = require('./video-transcoder.cjs');
-
 const MIME_TYPES = {
   '.css': 'text/css; charset=utf-8',
   '.gif': 'image/gif',
@@ -20,8 +15,6 @@ const MIME_TYPES = {
   '.mp3': 'audio/mpeg',
   '.mp4': 'video/mp4',
   '.ogg': 'audio/ogg',
-  '.osu': 'text/plain; charset=utf-8',
-  '.osz': 'application/zip',
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.wasm': 'application/wasm',
@@ -35,22 +28,18 @@ const MIME_TYPES = {
 
 const DEFAULT_ALLOWED_EXACT_PATHS = new Set([
   'index.html',
-  'mania.html',
   'googled9f619fe06c64c49.html',
   'license',
   'third_party_notices.md',
   'src/css/style.css',
-  'src/js/bundle.js'
+  'src/js/bundle.js',
+  'vendor/jszip.min.js',
+  'vendor/readme.md'
 ]);
 
 const DEFAULT_ALLOWED_PREFIXES = [
   'assets/',
-  'src/atlas/',
-  'vendor/'
-];
-
-const DEFAULT_BLOCKED_PREFIXES = [
-  'vendor/ffmpeg-lgpl-win64/'
+  'src/atlas/'
 ];
 
 function normalizeRelativePosix(value) {
@@ -63,12 +52,6 @@ function normalizeRelativePosix(value) {
 function isAllowedRuntimePath(relativePath, options = {}) {
   const normalized = normalizeRelativePosix(relativePath);
   if (!normalized) return false;
-
-  for (const prefix of DEFAULT_BLOCKED_PREFIXES) {
-    if (normalized === prefix.slice(0, -1) || normalized.startsWith(prefix)) {
-      return false;
-    }
-  }
 
   if (DEFAULT_ALLOWED_EXACT_PATHS.has(normalized)) return true;
   for (const prefix of DEFAULT_ALLOWED_PREFIXES) {
@@ -95,13 +78,6 @@ function isAllowedRuntimePath(relativePath, options = {}) {
   return false;
 }
 
-function getExpectedOrigins(server) {
-  const addr = server && typeof server.address === 'function' ? server.address() : null;
-  const port = addr && typeof addr === 'object' ? addr.port : null;
-  if (!port) return [];
-  return [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
-}
-
 function createStaticServer(root, options = {}) {
   const resolvedRoot = path.resolve(root);
   const server = http.createServer((request, response) => {
@@ -111,19 +87,6 @@ function createStaticServer(root, options = {}) {
     } catch {
       response.writeHead(400);
       response.end('Bad Request');
-      return;
-    }
-
-    if (url.pathname === VIDEO_TRANSCODE_PATH) {
-      const expectedOrigins = getExpectedOrigins(server);
-      const dynamicOptions = typeof options.getVideoTranscodeOptions === 'function'
-        ? options.getVideoTranscodeOptions({ request, url, expectedOrigins })
-        : options.videoTranscodeOptions;
-      const transcodeOptions = {
-        expectedOrigins,
-        ...(dynamicOptions || {})
-      };
-      void handleVideoTranscodeRequest(request, response, transcodeOptions);
       return;
     }
 

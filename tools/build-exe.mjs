@@ -40,13 +40,11 @@ function run(command, args) {
 async function copyRuntimeFiles() {
   const files = [
     'index.html',
-    'mania.html',
     'LICENSE',
     'THIRD_PARTY_NOTICES.md',
     'src/css/style.css',
     'src/js/bundle.js',
     'vendor/jszip.min.js',
-    'vendor/utif.min.js',
     'vendor/README.md'
   ];
   for (const relPath of files) {
@@ -59,14 +57,7 @@ async function copyRuntimeFiles() {
     await fs.cp(path.join(root, dirName), path.join(stageDir, dirName), { recursive: true });
   }
 
-  // Native executables cannot run from inside app.asar, so keep the LGPL
-  // FFmpeg build beside app.asar in the Electron resources directory.
-  await fs.cp(
-    path.join(root, 'vendor', 'ffmpeg-lgpl-win64'),
-    path.join(resourcesDir, 'ffmpeg-lgpl-win64'),
-    { recursive: true }
-  );
-  await fs.access(path.join(resourcesDir, 'ffmpeg-lgpl-win64', 'bin', 'ffmpeg.exe'));
+
 }
 
 async function stampExecutableResources(targetExe, iconPath, packageJson) {

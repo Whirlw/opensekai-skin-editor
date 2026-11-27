@@ -150,7 +150,7 @@ const AtlasNativeTimeline = (() => {
   }
   function observe(project, revision, ms, mode, event, perfect, editing) {
     if (!session) return;
-    const chart = currentOszZip;
+    const chart = currentChartZip;
     let reason = '';
     if (!currentBeatmap?.atlasNotes || !chart?.file('manifest.json')) reason = '实机定帧需要完整 Atlas 曲包';
     else if (isPlaying || isSeeking || editing) reason = '暂停并完成编辑后显示实机定帧';

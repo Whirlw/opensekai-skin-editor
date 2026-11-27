@@ -28,7 +28,6 @@ const AtlasScene = (() => {
     visibleSegments = [],
     endTimes = [],
     autoResultStart = Infinity,
-    cachedNotes,
     lastTime = null;
   const fxTemplates = new Map();
   let hitWindow = 750;
@@ -398,8 +397,6 @@ const AtlasScene = (() => {
       );
     }
     c.drawImage(bgCache, view.left, view.top, vw, vh);
-    if (background?.preferVideo !== false && storyboardPlaybackState?.elements?.length)
-      drawStoryboardComposite(c, getPlaybackTimeSeconds() * 1000, W, H);
     c.fillStyle = 'rgba(0,0,0,' + bgDim / 100 + ')';
     c.fillRect(view.left, view.top, vw, vh);
   }
@@ -1075,22 +1072,10 @@ const AtlasScene = (() => {
     c.restore();
   }
   function syncChart() {
-    if (chart === currentBeatmap && cachedNotes === activeNotes) return;
+    if (chart === currentBeatmap) return;
     chart = currentBeatmap;
-    cachedNotes = activeNotes;
     lastTime = null;
-    const keys = Math.max(1, chart?.difficulty?.circleSize || 4);
-    visibleSegments =
-      chart?.atlasNotes ||
-      (activeNotes || []).map(n => ({
-        start: n.startTime,
-        end: n.endTime,
-        lane: (n.column * 12) / keys,
-        width: 12 / keys,
-        endLane: (n.column * 12) / keys,
-        endWidth: 12 / keys,
-        kind: n.isHold ? 'long' : 'tap'
-      }));
+    visibleSegments = chart?.atlasNotes || [];
     let maxEnd = 0;
     endTimes = visibleSegments.map(n => (maxEnd = Math.max(maxEnd, n.end)));
     events = visibleSegments.filter(n => !n.hidden);

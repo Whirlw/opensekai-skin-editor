@@ -1,6 +1,5 @@
 const path = require('node:path');
 const { createStaticServer } = require('../electron/static-server.cjs');
-const { abortAllVideoTranscodes } = require('../electron/video-transcoder.cjs');
 
 const root = path.resolve(__dirname, '..');
 const extraAllowedPrefixes = (process.env.STATIC_SERVER_EXTRA_PREFIXES || '')
@@ -23,7 +22,6 @@ process.on('unhandledRejection', (reason) => {
 });
 
 function shutdown() {
-  abortAllVideoTranscodes();
   if (typeof server.closeAllConnections === 'function') {
     server.closeAllConnections();
   }

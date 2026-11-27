@@ -109,7 +109,8 @@ if (checkOnly) {
   if (readFileSync(imageBundlePath, 'utf8') !== imageBundle) throw new Error('Offline images are stale. Run npm run build:html.');
 } else writeFileSync(imageBundlePath, imageBundle);
 
-for (const page of ['index', 'mania']) {
+{
+  const page = 'index';
   const templatePath = path.join(htmlRoot, page + '.template.html');
   const outputPath = path.join(root, page + '.html');
   const output = expandIncludes(readUtf8(templatePath), templatePath)
@@ -122,4 +123,4 @@ for (const page of ['index', 'mania']) {
     writeFileSync(outputPath, output, 'utf8');
   }
 }
-console.log(checkOnly ? 'HTML templates are in sync.' : 'Built Atlas and mania editor pages.');
+console.log(checkOnly ? 'HTML templates are in sync.' : 'Built Atlas editor page.');

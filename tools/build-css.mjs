@@ -11,18 +11,8 @@ const modules = [
   'shell.css',
   'shell-overlays.css',
   'skin-editor.css',
-  'skin-editor-params.css',
-  'skin-editor-controls.css',
-  'canvas-tools.css',
-  'texture-upload.css',
-  'texture-existing-picker.css',
-  'animation-editor.css',
   'texture-image-shell.css',
-  'texture-image-picker.css',
-  'texture-image-creator.css',
   'texture-image-workspace.css',
-  'help.css',
-  'cursor.css'
 ];
 const checkOnly = process.argv.includes('--check');
 

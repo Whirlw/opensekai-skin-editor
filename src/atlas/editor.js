@@ -670,7 +670,7 @@
     if (!isStartupBeatmapReady()) await AtlasCharts.demo();
     commit(next, message, { groupId: null, itemKey: null, assetPath: null });
     if (clean) saved = next;
-    markStartupSkinReady(title());
+    markStartupPackReady();
     setWorkspaceAvailable(true);
   }
   function setWorkspaceAvailable(ready) {
@@ -710,7 +710,7 @@
   const legacyExport = button('为旧版 Atlas 导出兼容包', () => exportZip(true), 'dropdown-item');
   $('fileMenu').append(legacyExport);
   const capture = button('导出实机定帧任务', () => {
-    if (!currentBeatmap?.atlasNotes || !currentOszZip?.file('manifest.json')) {
+    if (!currentBeatmap?.atlasNotes || !currentChartZip?.file('manifest.json')) {
       status('请先导入完整的 Atlas 曲包 ZIP，再导出实机任务', true);
       return;
     }
@@ -731,7 +731,7 @@
       const shot = { kind: finish ? 'finish' : 'live', times: AtlasNativePreview.times(val(seconds)),
         fakePerfect: $('atlasAutoJudgment').value === 'perfect' };
       if (finish) shot.finishAnimation = animation;
-      const current = project, chart = currentOszZip, selections = AtlasScene.selection();
+      const current = project, chart = currentChartZip, selections = AtlasScene.selection();
       run(async () => {
         const job = await AtlasNativePreview.createJob(current, chart, shot, selections);
         if (await downloadBlob(job, current.manifest.packId + '-native-preview.zip'))
@@ -812,13 +812,6 @@
     }
   });
   window.skinEditorDesktop?.notifyCloseGuardReady();
-  window.skinEditorAgentBridge?.onRequest(({ requestId }) => {
-    window.skinEditorAgentBridge.respond(requestId, {
-      ok: false,
-      error: { code: 'MANIA_EDITOR_REQUIRED', message: '此命令需要先打开 osu!mania 编辑器。' }
-    });
-  });
-
   async function starter() {
     const files = new Map(),
       slots = {};

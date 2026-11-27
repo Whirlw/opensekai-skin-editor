@@ -1,285 +1,61 @@
-// ============================================================================
-// texture-image-editor-tabs.js - 贴图编辑器标签页与活动状态同步
-// 由 texture-image-editor.js 按职责拆分；所有脚本共享既有经典脚本作用域。
-// ============================================================================
+function renderTabs() {
+  const list = byId('textureImageTabList');
+  if (!list) return;
+  list.innerHTML = '';
 
-        function getTabById(tabId) {
-            return tabs.find((tab) => tab.id === tabId) || null;
-        }
+  for (const tab of tabs) {
+    const tabEl = document.createElement('div');
+    tabEl.className = 'texture-image-tab';
+    tabEl.dataset.tabId = tab.id;
+    tabEl.setAttribute('role', 'tab');
+    tabEl.setAttribute('aria-selected', String(tab === state));
+    tabEl.tabIndex = tab === state ? 0 : -1;
+    if (tab === state) tabEl.classList.add('is-active');
 
-        function getActiveTab() {
-            return getTabById(activeTabId);
-        }
+    const label = document.createElement('span');
+    label.className = 'texture-image-tab-label';
+    label.textContent = tab.selected.path;
+    label.title = tab.selected.path;
+    tabEl.appendChild(label);
 
-        function getTextureTabs() {
-            return tabs.filter((tab) => tab.kind === 'texture');
-        }
+    if (isTabDirty(tab)) {
+      const dirty = document.createElement('span');
+      dirty.className = 'texture-image-tab-dirty';
+      dirty.title = '有未保存的编辑';
+      tabEl.appendChild(dirty);
+    }
 
-        function getTabTitle(tab) {
-            if (!tab) return '';
-            if (tab.kind === 'menu') return '菜单';
-            if (tab.kind === 'library') return '全部贴图';
-            if (tab.kind === 'creator') return tab.title || '创建贴图';
-            const target = tab.target || {};
-            const p = target.p || {};
-            const base = target.base || (target.resolved && target.resolved.name) || p.default || '';
-            return base ? `${p.zhName || p.key || '贴图'} · ${base}` : (p.zhName || p.key || '贴图');
-        }
+    tabEl.addEventListener('click', () => activateTab(tab.id));
+    tabEl.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      activateTab(tab.id);
+    });
 
-        function captureLongBodyComposerState(composer) {
-            if (!composer || !composer.active) return null;
-            return {
-                sessionKey: composer.sessionKey,
-                baseFrames: composer.baseFrames.slice(),
-                tailFrame: composer.tailFrame,
-                bodySourceName: composer.bodySourceName,
-                tailSourceName: composer.tailSourceName,
-                tailSourceExplicit: !!composer.tailSourceExplicit,
-                tailScaledHeight: composer.tailScaledHeight,
-                targetHeight: composer.targetHeight,
-                coverage: composer.coverage,
-                fade: composer.fade,
-                tailPreset: composer.tailPreset || 'none',
-                presetHeight: composer.presetHeight || 0
-            };
-        }
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'texture-image-tab-close';
+    close.title = `关闭 ${label.textContent}`;
+    close.setAttribute('aria-label', `关闭 ${label.textContent}`);
+    close.textContent = '✕';
+    close.addEventListener('click', event => {
+      event.stopPropagation();
+      void closeTextureTabs([tab]);
+    });
+    tabEl.appendChild(close);
 
-        function longBodyComposerStatesEqual(a, b) {
-            if (!a || !b) return false;
-            if (a.sessionKey !== b.sessionKey ||
-                a.tailFrame !== b.tailFrame ||
-                a.bodySourceName !== b.bodySourceName ||
-                a.tailSourceName !== b.tailSourceName ||
-                a.tailSourceExplicit !== b.tailSourceExplicit ||
-                a.tailScaledHeight !== b.tailScaledHeight ||
-                a.targetHeight !== b.targetHeight ||
-                a.coverage !== b.coverage ||
-                a.fade !== b.fade ||
-                (a.tailPreset || 'none') !== (b.tailPreset || 'none') ||
-                (Number(a.presetHeight) || 0) !== (Number(b.presetHeight) || 0) ||
-                a.baseFrames.length !== b.baseFrames.length) {
-                return false;
-            }
-            return a.baseFrames.every((frame, index) => frame === b.baseFrames[index]);
-        }
+    list.appendChild(tabEl);
+  }
 
-        function isTabDirty(tab) {
-            if (!tab) return false;
-            if (tab.kind === 'creator') {
-                return !!(
-                    tab.creatorState &&
-                    tab.creatorState.editPath &&
-                    tab.creatorState.previewSnapshot &&
-                    typeof isTextureCreatorStateDirty === 'function' &&
-                    isTextureCreatorStateDirty(tab.creatorState)
-                );
-            }
-            if (tab.kind !== 'texture' || !tab.state.selected) return false;
-            const tabState = tab.state;
-            const longBodyDirty = tabState.longBodyComposer.active &&
-                !longBodyComposerStatesEqual(
-                    captureLongBodyComposerState(tabState.longBodyComposer),
-                    tabState.savedLongBodyComposer
-                );
-            return longBodyDirty ||
-                !!tabState.editorHistoryTransaction ||
-                tabState.editorUndoStack.length > 0;
-        }
-
-        function clearEditorStateTimers(editorState) {
-            if (!editorState) return;
-            if (editorState.livePreviewTimer) {
-                clearTimeout(editorState.livePreviewTimer);
-                editorState.livePreviewTimer = null;
-            }
-            if (editorState.longBodyRegenerateTimer) {
-                clearTimeout(editorState.longBodyRegenerateTimer);
-                editorState.longBodyRegenerateTimer = null;
-            }
-            if (editorState.editorHistoryTimer) {
-                clearTimeout(editorState.editorHistoryTimer);
-                editorState.editorHistoryTimer = null;
-            }
-        }
-
-        function renderTabs() {
-            const list = byId('textureImageTabList');
-            if (!list) return;
-            list.innerHTML = '';
-
-            for (const tab of tabs) {
-                const tabEl = document.createElement('div');
-                tabEl.className = 'texture-image-tab';
-                tabEl.dataset.tabId = tab.id;
-                if (tab.target && tab.target.p) {
-                    tabEl.dataset.paramKey = tab.target.p.key;
-                }
-                tabEl.setAttribute('role', 'tab');
-                tabEl.setAttribute('aria-selected', String(tab.id === activeTabId));
-                tabEl.tabIndex = tab.id === activeTabId ? 0 : -1;
-                if (tab.id === activeTabId) tabEl.classList.add('is-active');
-
-                const label = document.createElement('span');
-                label.className = 'texture-image-tab-label';
-                label.textContent = tab.kind === 'menu'
-                    ? '菜单'
-                    : (tab.kind === 'library'
-                        ? '全部贴图'
-                        : (tab.kind === 'creator'
-                            ? (tab.title || '创建贴图')
-                            : (tab.target && tab.target.p ? tab.target.p.zhName : tab.title)));
-                label.title = getTabTitle(tab);
-                tabEl.appendChild(label);
-
-                if (isTabDirty(tab)) {
-                    const dirty = document.createElement('span');
-                    dirty.className = 'texture-image-tab-dirty';
-                    dirty.title = '有未保存的编辑';
-                    tabEl.appendChild(dirty);
-                }
-
-                tabEl.addEventListener('click', () => activateTab(tab.id));
-                tabEl.addEventListener('keydown', (event) => {
-                    if (event.key !== 'Enter' && event.key !== ' ') return;
-                    event.preventDefault();
-                    activateTab(tab.id);
-                });
-
-                if (tab.kind === 'texture' || tab.kind === 'creator') {
-                    const close = document.createElement('button');
-                    close.type = 'button';
-                    close.className = 'texture-image-tab-close';
-                    close.title = `关闭 ${label.textContent}`;
-                    close.setAttribute('aria-label', `关闭 ${label.textContent}`);
-                    close.textContent = '✕';
-                    close.addEventListener('click', (event) => {
-                        event.stopPropagation();
-                        closeTab(tab.id);
-                    });
-                    tabEl.appendChild(close);
-                }
-
-                list.appendChild(tabEl);
-            }
-
-            requestAnimationFrame(() => {
-                const activeEl = list.querySelector('.texture-image-tab.is-active');
-                if (!activeEl) return;
-                const left = activeEl.offsetLeft;
-                const right = left + activeEl.offsetWidth;
-                if (left < list.scrollLeft) {
-                    list.scrollLeft = left;
-                } else if (right > list.scrollLeft + list.clientWidth) {
-                    list.scrollLeft = right - list.clientWidth;
-                }
-            });
-        }
-
-        function flushActiveTabState() {
-            const tab = getActiveTab();
-            if (!tab || tab.kind !== 'texture') return false;
-            if (state.longBodyRegenerateTimer) {
-                clearTimeout(state.longBodyRegenerateTimer);
-                state.longBodyRegenerateTimer = null;
-                regenerateLongBodyComposite();
-            }
-            return commitEditorHistory();
-        }
-
-        function commitActiveTabState() {
-            return flushActiveTabState();
-        }
-
-        function syncActiveTabView(options = {}) {
-            const tab = getActiveTab();
-            renderTabs();
-
-            if (!tab || tab.kind === 'menu') {
-                setViews(true);
-                updateSelectionSummary();
-                updateEditorHistoryButtons();
-                updateStretchFixUI();
-                return;
-            }
-
-            if (tab.kind === 'library') {
-                if (textureLibraryUi) textureLibraryUi.refresh();
-                setViews('library');
-                updateSelectionSummary();
-                updateEditorHistoryButtons();
-                updateStretchFixUI();
-                return;
-            }
-
-            if (tab.kind === 'creator') {
-                if (tab.creatorState) textureCreatorState = tab.creatorState;
-                renderTextureCreatorForm();
-                setViews('creator');
-                updateSelectionSummary();
-                updateEditorHistoryButtons();
-                return;
-            }
-
-            updateCropInputs(state.cropRect);
-            updateImageTransformInputs();
-            updateImageTransformControlAvailability();
-            updateRgbAdjustmentInputs();
-            updateRgbAdjustmentControlAvailability();
-            updatePreviewZoomControls();
-            updateSelectionSummary();
-            updateLongBodyComposerUI();
-            updateEditorHistoryButtons();
-            if (options.installPreview !== false &&
-                !state.longBodyComposer.preserveImportedOutput &&
-                state.selected && state.previewFrames.length > 0) {
-                installFramesToStores(state.previewFrames, state.selected, { persist: false });
-            }
-            setViews(false);
-            updateMeta();
-        }
-
-        function activateTab(tabId, options = {}) {
-            if (isAtlasEditor) window.AtlasScene?.textureDraft(null);
-            const nextTab = getTabById(tabId);
-            if (!nextTab) return false;
-            if (!options.force && nextTab.id === activeTabId) {
-                renderTabs();
-                return true;
-            }
-
-            const currentTab = getActiveTab();
-            if (currentTab && currentTab.kind === 'texture') {
-                flushActiveTabState();
-                absorbExternalChanges();
-                if (currentTab.state.previewSnapshot) {
-                    applySkinSnapshot(currentTab.state.previewSnapshot, { preserveNonTextureSettings: true });
-                }
-            } else if (currentTab && currentTab.kind === 'creator' &&
-                currentTab.creatorState &&
-                currentTab.creatorState.previewSnapshot) {
-                applySkinSnapshot(currentTab.creatorState.previewSnapshot, { preserveNonTextureSettings: true });
-                drawFrame();
-            }
-
-            activeTabId = nextTab.id;
-            if (nextTab.kind === 'creator' && nextTab.creatorState) {
-                textureCreatorState = nextTab.creatorState;
-            }
-            state = nextTab.kind === 'texture' ? nextTab.state : menuState;
-            syncActiveTabView();
-            return true;
-        }
-
-        function updateEditorBaseAfterSave() {
-            editorBaseSnapshot = createSkinSnapshot('贴图编辑基线');
-            for (const tab of getTextureTabs()) {
-                tab.state.previewSnapshot = editorBaseSnapshot;
-            }
-            if (typeof getTextureCreatorTabs === 'function') {
-                for (const tab of getTextureCreatorTabs()) {
-                    if (tab.creatorState) {
-                        tab.creatorState.previewSnapshot = editorBaseSnapshot;
-                    }
-                }
-            }
-        }
+  requestAnimationFrame(() => {
+    const activeEl = list.querySelector('.texture-image-tab.is-active');
+    if (!activeEl) return;
+    const left = activeEl.offsetLeft;
+    const right = left + activeEl.offsetWidth;
+    if (left < list.scrollLeft) {
+      list.scrollLeft = left;
+    } else if (right > list.scrollLeft + list.clientWidth) {
+      list.scrollLeft = right - list.clientWidth;
+    }
+  });
+}

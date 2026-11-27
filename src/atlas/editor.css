@@ -1,5 +1,4 @@
 /* Atlas uses the player's native toolbar, canvas, transport and floating editor. */
-html[data-editor='atlas'] #skinEditorDialog > :not(#skinEditorHeader):not(#workspace),
 html[data-editor='atlas'] #skinEditorDialog.is-collapsed #workspace,
 html[data-editor='atlas'] [hidden] {
   display: none !important;
@@ -200,13 +199,6 @@ html[data-editor='atlas'] #skinEditorDialog {
   color: var(--text-main);
   background: var(--panel-bg);
   padding: 4px;
-}
-
-html[data-editor='atlas'] #textureImageCreateOpenBtn,
-html[data-editor='atlas'] #textureImageTabList [data-tab-id='menu'],
-html[data-editor='atlas'] #textureImageTabList [data-tab-id='texture-library'],
-html[data-editor='atlas'] #textureImageApplyMenuBtn {
-  display: none !important;
 }
 
 .atlas-native-frame {

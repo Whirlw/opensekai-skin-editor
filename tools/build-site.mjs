@@ -10,14 +10,12 @@ const outputDir = path.join(root, 'site');
 
 const files = [
   'index.html',
-  'mania.html',
   'googled9f619fe06c64c49.html',
   'LICENSE',
   'THIRD_PARTY_NOTICES.md',
   'src/css/style.css',
   'src/js/bundle.js',
   'vendor/jszip.min.js',
-  'vendor/utif.min.js',
   'vendor/README.md'
 ];
 
@@ -97,7 +95,8 @@ for (const [sourceRelative, targetRelative] of directories) {
   await cp(sourcePath, targetPath, { recursive: true });
 }
 
-for (const page of ['index.html', 'mania.html']) {
+{
+  const page = 'index.html';
   const target = path.join(outputDir, page);
   let html = await readFile(target, 'utf8');
   for (const match of html.matchAll(/(?:src|href)="(src\/[\w./-]+\.(?:css|js))(?:\?v=[^"]*)?"/g)) {
@@ -118,9 +117,6 @@ await writeFile(path.join(outputDir, '_headers'), [
   '  Cache-Control: no-cache',
   '',
   '/index.html',
-  '  Cache-Control: no-cache',
-  '',
-  '/mania.html',
   '  Cache-Control: no-cache',
   '',
   '/src/*',

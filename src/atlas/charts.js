@@ -204,18 +204,11 @@ const AtlasCharts = (() => {
       atlasGridCount: timing.gridCount,
       atlasGridTotal: timing.gridTotal || 0,
       atlasLookahead: timing.lookahead,
-      metadata,
-      general: { audioFilename: music },
-      difficulty: { circleSize: 12 },
-      hitObjects: [],
-      bgPath: jacket
+      metadata
     };
     const info = {
       atlasDemo: timing.demo === true,
       data,
-      path: metadata.title,
-      bgPath: jacket,
-      timingPoints: [],
       stats: {
         keys: 12,
         notes: notes.filter(n => !n.hidden && n.end === n.start).length,
@@ -223,10 +216,46 @@ const AtlasCharts = (() => {
         lengthMs
       }
     };
-    currentOszZip = zip;
+    const audioPath = findZipEntry(zip, music);
+    const coverPath = findZipEntry(zip, jacket);
+    const soundtrack = audioPath ? await zip.file(audioPath).async('blob') : clock(lengthMs);
+    let cover = null;
+    if (coverPath || info.atlasDemo) {
+      cover = new Image();
+      const url = coverPath ? URL.createObjectURL(await zip.file(coverPath).async('blob')) : null;
+      try {
+        await new Promise((resolve, reject) => {
+          cover.onload = resolve;
+          cover.onerror = reject;
+          if (url) cover.src = url;
+          else AtlasImages.attach(cover, 'background/demo-jacket.png');
+        });
+      } catch {
+        cover = null;
+      } finally {
+        if (url) URL.revokeObjectURL(url);
+      }
+    }
+    if (isPlaying) pauseAudioAndBeatmap();
+    clearResumePlaybackPosition();
+    isSeeking = false;
+    if (seekRafId) cancelAnimationFrame(seekRafId);
+    seekRafId = null;
+    if (audioBlobUrl) URL.revokeObjectURL(audioBlobUrl);
+    audioBlobUrl = URL.createObjectURL(soundtrack);
+    audio.src = audioBlobUrl;
+    currentChartZip = zip;
+    currentBeatmap = data;
     beatmaps = [info];
+    canvasBgImage = cover;
+    hasCanvasBg = !!cover;
     ui.diff.replaceChildren(new Option(metadata.version, '0'));
-    await loadBeatmapDifficulty(0);
+    updateStatsDisplay();
+    renderDiffDropdownMenu();
+    ui.progressRange.max = lengthMs / 1000;
+    ui.progressRange.value = 0;
+    updateTimeLabels(0, lengthMs / 1000);
+    updateProgressFill(0, lengthMs / 1000);
     markStartupBeatmapReady(metadata.title);
   }
 
@@ -251,24 +280,49 @@ const AtlasCharts = (() => {
     v.setUint32(40, count, true);
     return new Blob([header, new Uint8Array(count).fill(128)], { type: 'audio/wav' });
   }
-  function prepareAudio(info, zip) {
-    const name = info.data.general?.audioFilename;
-    if (!name || !zip || !findZipEntry(zip, name)) {
-      if (audioBlobUrl) URL.revokeObjectURL(audioBlobUrl);
-      audioBlobUrl = URL.createObjectURL(clock(info.stats.lengthMs + (info.data.atlasNotes ? 0 : 1800)));
-      audio.src = audioBlobUrl;
-    }
+  function findZipEntry(zip, targetPath) {
+    if (!zip || !targetPath) return null;
+    let clean = targetPath
+      .trim()
+      .replace(/^["']|["']$/g, '')
+      .replace(/\\/g, '/');
+    if (!clean) return null;
+    const cleanLower = clean.toLowerCase();
+    const baseNameLower = cleanLower.split('/').pop();
+    const keys = Object.keys(zip.files);
+
+    // 1. 完全路径匹配（大小写不敏感）
+    let found = keys.find(k => k.replace(/\\/g, '/').toLowerCase() === cleanLower);
+    if (found) return found;
+
+    // 2. 结尾匹配（处理 zip 内有父目录的情况）
+    found = keys.find(k =>
+      k
+        .replace(/\\/g, '/')
+        .toLowerCase()
+        .endsWith('/' + cleanLower)
+    );
+    if (found) return found;
+
+    // 3. 仅比对文件名（处理路径层级不一致的情况）
+    found = keys.find(k => {
+      const kBase = k.replace(/\\/g, '/').split('/').pop().toLowerCase();
+      return kBase === baseNameLower;
+    });
+    if (found) return found;
+
+    return null;
   }
 
   async function open(file) {
-    if (/\.(osu|osz)$/i.test(file.name)) return importBeatmapFile(file);
+    if (!/\.(json|zip)$/i.test(file.name)) throw new Error('请选择 Atlas 曲包 ZIP 或谱面 JSON');
     let score,
       meta = {},
       zip = null;
     if (/\.zip$/i.test(file.name)) {
       zip = await JSZip.loadAsync(file);
       if (zip.file('pack.json')) throw new Error('这是资源包，请从「文件 → 导入资源包」打开');
-      if (!zip.file('manifest.json')) return importBeatmapFile(file);
+      if (!zip.file('manifest.json')) throw new Error('Atlas 曲包缺少 manifest.json');
       meta = JSON.parse(await zip.file('manifest.json').async('string'));
       const source = zip.file(meta.scoreFileName || 'score.json');
       if (!source || !/\.json$/i.test(source.name)) throw new Error('此预览支持含 JSON 谱面的 Atlas 曲包');
@@ -289,6 +343,6 @@ const AtlasCharts = (() => {
       timing
     );
   }
-  return { demo, open, prepareAudio };
+  return { demo, open };
 })();
 window.AtlasCharts = AtlasCharts;

@@ -1,37 +1,7 @@
 /* ============================================================================
- * skin-editor.css - 皮肤编辑器工具栏、下拉菜单、开关、弹窗外壳与导航
+ * skin-editor.css - 编辑器工具栏、下拉菜单、浮动窗口与导航
  * 由 src/css/style.css 按模块加载；顺序不可随意调整。
  * ========================================================================== */
-
-        /* ===== osu!mania 可视化皮肤编辑器 & skin.ini 工具栏 ===== */
-        .skin-editor-tools-group {
-            margin: 10px 0;
-            padding: 12px;
-            background: rgba(255, 255, 255, 0.04);
-            border: none;
-            border-radius: 10px;
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-        }
-
-        .skin-editor-tools-group .section-title {
-            font-size: 0.78rem;
-            font-weight: 700;
-            text-transform: uppercase;
-            letter-spacing: 0.8px;
-            color: var(--primary-light);
-            margin: 0;
-            display: flex;
-            align-items: center;
-            gap: 6px;
-        }
-
-        .skin-tools-row {
-            display: flex;
-            gap: 8px;
-            width: 100%;
-        }
 
         .tool-btn {
             flex: 1;
@@ -155,76 +125,6 @@
             margin-top: 1px;
         }
 
-        .dropdown-divider {
-            height: 1px;
-            margin: 2px 6px;
-            background: var(--border-subtle);
-        }
-
-        /* 模式切换开关行 */
-        .tool-switch-row {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding-top: 4px;
-            border-top: 1px solid var(--border-subtle);
-        }
-
-        .switch-label {
-            display: flex;
-            flex-direction: column;
-            cursor: pointer;
-        }
-
-        .switch-label span:first-child {
-            font-size: 0.82rem;
-            font-weight: 600;
-            color: var(--text-main);
-        }
-
-        .switch-tip {
-            font-size: 0.7rem;
-            color: var(--text-muted);
-            margin-top: 1px;
-        }
-
-        /* iOS 风格平滑切换开关 */
-        .ios-switch {
-            width: 40px;
-            height: 22px;
-        }
-
-        .ios-switch .slider {
-            position: absolute;
-            cursor: pointer;
-            top: 0; left: 0; right: 0; bottom: 0;
-            background-color: rgba(255, 255, 255, 0.2);
-            transition: .25s ease;
-            border-radius: 22px;
-        }
-
-        .ios-switch .slider:before {
-            position: absolute;
-            content: "";
-            height: 16px;
-            width: 16px;
-            left: 3px;
-            bottom: 3px;
-            background-color: var(--text-main);
-            transition: .25s cubic-bezier(0.4, 0, 0.2, 1);
-            border-radius: 50%;
-            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
-        }
-
-        .ios-switch input:checked + .slider {
-            background-color: var(--primary);
-        }
-
-        .ios-switch input:checked + .slider:before {
-            transform: translateX(18px);
-        }
-
-        /* ===== skin.ini 编辑器弹窗 / 抽屉 (Skin Editor Modal) ===== */
         .skin-editor-modal {
             position: fixed;
             top: 0;
@@ -292,26 +192,8 @@
             border: none !important;
         }
 
-        .skin-editor-dialog.is-collapsed .skin-editor-toolbar,
-        .skin-editor-dialog.is-collapsed .skin-editor-tabs,
-        .skin-editor-dialog.is-collapsed .skin-editor-body,
-        .skin-editor-dialog.is-collapsed .skin-editor-footer {
+        .skin-editor-dialog.is-collapsed .skin-editor-tabs {
             display: none !important;
-        }
-
-        .skin-editor-dialog.is-skin-source-missing .skin-editor-toolbar,
-        .skin-editor-dialog.is-skin-source-missing .skin-editor-footer {
-            display: none !important;
-        }
-
-        .skin-editor-dialog.is-skin-source-missing .skin-editor-body > :not(.skin-source-required-state) {
-            display: none !important;
-        }
-
-        .skin-editor-dialog.is-skin-source-missing .skin-editor-body {
-            display: flex;
-            align-items: stretch;
-            overflow: hidden;
         }
 
         /* 弹窗头部 (可按住拖拽) */
@@ -366,126 +248,10 @@
             letter-spacing: 0.2px;
         }
 
-        .skin-editor-title-area .header-subtitle {
-            font-size: 0.72rem;
-            color: var(--text-muted);
-            display: block;
-            margin-top: 1px;
-        }
-
         .skin-editor-header-actions {
             display: flex;
             align-items: center;
             gap: 5px;
-        }
-
-        /* 搜索栏与键位选择工具栏 */
-        .skin-editor-toolbar {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-            padding: 9px 16px;
-            background: var(--bg-dark);
-            border-bottom: 1px solid var(--border-subtle);
-            flex-shrink: 0;
-        }
-
-        .search-box {
-            position: relative;
-            flex: 1;
-            max-width: 520px;
-            display: flex;
-            align-items: center;
-        }
-
-        .search-box svg {
-            position: absolute;
-            left: 10px;
-            width: 14px;
-            height: 14px;
-            color: rgba(255, 255, 255, 0.4);
-            pointer-events: none;
-        }
-
-        .search-box input {
-            width: 100%;
-            padding: 6px 30px 6px 30px;
-            background: rgba(255, 255, 255, 0.05);
-            border: 1px solid var(--border-subtle);
-            border-radius: 6px;
-            color: var(--text-main);
-            font-size: 0.8rem;
-            outline: none;
-            transition: all 0.2s ease;
-        }
-
-        .search-box input:focus {
-            background: var(--btn-bg-subtle);
-            border-color: var(--border-pink);
-            box-shadow: none;
-        }
-
-        .clear-search-btn {
-            position: absolute;
-            right: 8px;
-            background: none;
-            border: none;
-            color: rgba(255, 255, 255, 0.4);
-            cursor: pointer;
-            font-size: 0.8rem;
-            padding: 2px 4px;
-            display: none;
-            border-radius: 4px;
-        }
-
-        .clear-search-btn:hover {
-            color: var(--btn-hover-text);
-            background: var(--btn-hover-bg);
-        }
-
-        .key-selector-group {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-        }
-
-        .key-selector-group .key-label {
-            font-size: 0.74rem;
-            color: var(--text-muted);
-            font-weight: 600;
-        }
-
-        .key-pills {
-            display: flex;
-            gap: 4px;
-        }
-
-        .key-pill {
-            padding: 3px 8px;
-            background: var(--btn-bg-subtle);
-            border: none;
-            border-radius: 5px;
-            color: rgba(255, 255, 255, 0.85);
-            font-size: 0.74rem;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.15s ease;
-        }
-
-        .key-pill.active {
-            background: var(--btn-hover-bg);
-            color: var(--btn-hover-text);
-            box-shadow: none;
-        }
-
-        .key-pills-empty {
-            font-size: 0.7rem;
-            color: rgba(255, 255, 255, 0.4);
-            padding: 2px 5px;
-            font-style: italic;
-            white-space: nowrap;
-            align-self: center;
         }
 
         /* 标签页导航 */
@@ -540,12 +306,4 @@
         .tab-btn.active:hover {
             color: var(--btn-hover-text);
             background: var(--btn-hover-bg);
-        }
-
-        /* 弹窗内容主体 */
-        .skin-editor-body {
-            flex: 1;
-            overflow-y: auto;
-            padding: 14px 16px;
-            background: var(--bg-stage);
         }

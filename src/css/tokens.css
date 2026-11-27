@@ -4,7 +4,7 @@
  * ========================================================================== */
 
 :root {
-            /* ===== osu! 官方暗粉色与暗黑界面调色板 (osu!web Dark Theme) ===== */
+
             --primary: #ff66aa;
             --primary-light: #ff8cb9;
             --primary-dark: #e0548b;
@@ -60,7 +60,6 @@
             display: none !important;
         }
 
-        /* ===== 自定义滚动条风格 (osu! 暗粉色风格) ===== */
         * {
             scrollbar-width: thin;
             scrollbar-color: rgba(224, 84, 139, 0.5) rgba(0, 0, 0, 0.25);
@@ -100,154 +99,6 @@
             width: 100%;
         }
 
-        .upload-group {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            text-align: center;
-            gap: 8px;
-            width: 100%;
-            box-sizing: border-box;
-        }
-
-        .upload-group label {
-            font-size: 0.9rem;
-            font-weight: bold;
-            color: var(--text-main);
-            letter-spacing: 0.3px;
-            text-align: center;
-            width: 100%;
-        }
-
-        .file-upload-wrapper {
-            position: relative;
-            width: 100%;
-            box-sizing: border-box;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-        }
-
-        .file-upload-wrapper input[type="file"] {
-            display: none;
-        }
-
-        .file-upload-wrapper.disabled {
-            opacity: 0.6;
-            pointer-events: none;
-        }
-
-        .file-upload-btn {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 10px;
-            width: 100%;
-            box-sizing: border-box;
-            padding: 12px 18px;
-            border: none;
-            border-radius: 8px;
-            font-size: 0.92rem;
-            font-weight: 500;
-            color: rgba(255, 255, 255, 0.92);
-            cursor: pointer;
-            position: relative;
-            transition: all 0.15s ease;
-            background: var(--btn-bg-subtle);
-            box-shadow: none;
-        }
-
-        .file-upload-wrapper:hover .file-upload-btn {
-            background: var(--btn-hover-bg);
-            color: var(--btn-hover-text);
-            box-shadow: none;
-            transform: none;
-        }
-
-        .file-upload-wrapper:active .file-upload-btn {
-            transform: scale(0.96);
-            background: var(--btn-active-bg);
-        }
-
-        .file-upload-btn svg {
-            width: 20px;
-            height: 20px;
-            flex-shrink: 0;
-        }
-
-        .file-name {
-            margin-top: 6px;
-            font-size: 0.8rem;
-            color: var(--text-main);
-            text-align: center;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-            min-height: 1em;
-            transition: color 0.3s;
-        }
-
-        .file-name.loaded {
-            color: var(--primary);
-            font-weight: 600;
-        }
-
-        .checkbox-setting-label {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            padding: 10px 14px;
-            background: rgba(0, 0, 0, 0.25);
-            border: none;
-            border-radius: 10px;
-            cursor: pointer;
-            font-size: 0.88rem;
-            font-weight: 500;
-            color: var(--text-main);
-            user-select: none;
-            transition: all 0.2s ease;
-            box-sizing: border-box;
-            width: 100%;
-        }
-
-        .checkbox-setting-label:hover {
-            background: var(--btn-bg-subtle);
-        }
-
-        .checkbox-setting-label input[type="checkbox"] {
-            appearance: none;
-            -webkit-appearance: none;
-            width: 18px;
-            height: 18px;
-            border: 2px solid rgba(255, 255, 255, 0.45);
-            border-radius: 4px;
-            background: rgba(0, 0, 0, 0.3);
-            cursor: pointer;
-            outline: none;
-            position: relative;
-            transition: all 0.2s ease;
-            flex-shrink: 0;
-            margin: 0;
-            padding: 0;
-        }
-
-        .checkbox-setting-label input[type="checkbox"]:checked {
-            background: var(--primary);
-            border-color: var(--primary);
-        }
-
-        .checkbox-setting-label input[type="checkbox"]:checked::after {
-            content: '';
-            position: absolute;
-            left: 4.5px;
-            top: 1.5px;
-            width: 4px;
-            height: 8px;
-            border: solid var(--text-main);
-            border-width: 0 2px 2px 0;
-            transform: rotate(45deg);
-        }
-
         /* 全局滑动条重置：彻底消除边距和内边距，保证滑块能拉到最左端(最低)和最右端(到头) */
         input[type="range"] {
             padding: 0 !important;
@@ -256,21 +107,4 @@
             outline: none;
             background: transparent;
             box-sizing: border-box;
-        }
-
-        .upload-group input[type="range"] {
-            width: 100% !important;
-            box-sizing: border-box !important;
-            padding: 0 !important;
-            margin: 8px 0 !important;
-            height: 6px;
-            background: rgba(255, 255, 255, 0.15);
-            border-radius: 3px;
-            border: none !important;
-            cursor: pointer;
-            accent-color: var(--primary);
-        }
-
-        .upload-group input[type="range"]::-webkit-slider-thumb {
-            box-shadow: none;
         }

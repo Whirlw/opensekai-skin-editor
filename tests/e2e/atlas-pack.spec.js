@@ -1258,3 +1258,56 @@ test('实机时间轴等待旧任务结束后只显示最新请求，并校验�
   await expect(img).toHaveCount(0);
 
 });
+
+test('资源包贴图裁剪可局部撤回、重做和放弃，保存后可从主界面撤回', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/');
+  await page.click('#startupUseDefaultSkinBtn');
+  const open = () => page.click('#openTextureImageEditorBtn');
+  const size = page.locator('#textureImageWorkingSize');
+  const crop = page.locator('#textureImageCropRight');
+  await open();
+  const initial = await size.textContent();
+  await crop.fill('2');
+  await expect(size).not.toHaveText(initial);
+  const changed = await size.textContent();
+  await page.click('#textureImageUndoBtn');
+  await expect(size).toHaveText(initial);
+  await page.click('#textureImageRedoBtn');
+  await expect(size).toHaveText(changed);
+  await page.click('#textureImageEditorCloseBtn');
+  await page.click('#textureImageUnsavedCancelBtn');
+  await expect(size).toHaveText(changed);
+  await page.click('#textureImageCancelBtn');
+  await open();
+  await expect(size).toHaveText(initial);
+  await crop.fill('2');
+  await page.click('#textureImageApplyBtn');
+  await expect(page.locator('#textureImageEditorModal')).toBeHidden();
+  await open();
+  await expect(size).toHaveText(changed);
+  await page.click('#textureImageCancelBtn');
+  await page.click('#canvasUndoBtn');
+  await open();
+  await expect(size).toHaveText(initial);
+  expect(errors).toEqual([]);
+});
+
+test('缺少曲包清单的 ZIP 被拒绝后，当前 Atlas 谱面仍可播放', async ({ page }) => {
+  await page.goto('/');
+  await page.click('#startupUseDefaultSkinBtn');
+  await expect(page.locator('#playPauseBtn')).toBeEnabled();
+  const title = await page.locator('#infoBeatmapTitle').textContent();
+  const invalid = new JSZip();
+  invalid.file('score.json', '{}');
+  await page.setInputFiles('#atlasChartInput', {
+    name: 'missing-manifest.zip',
+    mimeType: 'application/zip',
+    buffer: await invalid.generateAsync({ type: 'nodebuffer' })
+  });
+  await expect(page.locator('#status')).toContainText('缺少 manifest.json');
+  await expect(page.locator('#infoBeatmapTitle')).toHaveText(title);
+  await page.click('#playPauseBtn');
+  await expect.poll(() => page.evaluate(() => audio.currentTime)).toBeGreaterThan(0);
+});

@@ -41,18 +41,6 @@
             flex-wrap: nowrap;
         }
 
-        .topbar-divider {
-            width: 1px;
-            height: 18px;
-            background: rgba(255, 255, 255, 0.1);
-            flex-shrink: 0;
-            margin: 0 2px;
-        }
-
-        .topbar-divider:last-of-type {
-            margin: 0 4px;
-        }
-
         /* 顶部导入按钮 */
         .topbar-file-item {
             display: flex;
@@ -80,63 +68,6 @@
         .topbar-file-item.disabled {
             opacity: 0.5;
             pointer-events: none;
-        }
-
-        .topbar-btn {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            height: 32px;
-            padding: 0 10px;
-            background: var(--btn-bg-subtle);
-            border: none;
-            border-radius: 6px;
-            color: rgba(255, 255, 255, 0.9);
-            font-size: 0.82rem;
-            font-weight: 500;
-            cursor: pointer;
-            transition: all 0.15s ease;
-            white-space: nowrap;
-            user-select: none;
-            box-sizing: border-box;
-        }
-
-        .topbar-btn svg {
-            flex-shrink: 0;
-        }
-
-        .topbar-ext-tag {
-            font-size: 0.68rem;
-            font-weight: 700;
-            opacity: 0.7;
-            background: rgba(0, 0, 0, 0.25);
-            padding: 1px 4px;
-            border-radius: 3px;
-        }
-
-        .topbar-btn:hover .topbar-ext-tag {
-            background: rgba(0, 0, 0, 0.12);
-            color: var(--btn-hover-text);
-        }
-
-        .topbar-file-chip {
-            display: none;
-            max-width: 105px;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-            font-size: 0.74rem;
-            padding: 2px 7px;
-            background: rgba(255, 255, 255, 0.06);
-            border-radius: 4px;
-            border: none;
-            color: var(--primary-light);
-            font-weight: 500;
-            line-height: 1.5;
-        }
-
-        .topbar-file-chip.loaded {
-            display: inline-block;
         }
 
         /* 顶部难度选择器一体化下拉菜单 */
@@ -230,46 +161,6 @@
             right: 0;
         }
 
-        .dropdown-item.is-danger .icon,
-        .dropdown-item.is-danger .title {
-            color: #ff5d73;
-        }
-
-        .dropdown-item.is-danger:hover {
-            background: rgba(255, 77, 109, 0.16);
-        }
-
-        .language-menu-item {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            cursor: default;
-            padding-top: 8px;
-            padding-bottom: 8px;
-        }
-
-        .language-menu-item:hover {
-            background: rgba(255, 255, 255, 0.06);
-        }
-
-        .language-menu-item .item-text {
-            min-width: 0;
-            flex: 1 1 auto;
-        }
-
-        .language-select-wrap {
-            position: relative;
-            display: inline-flex;
-            align-items: center;
-            flex: 0 0 auto;
-            border-radius: 8px;
-            box-shadow: none;
-        }
-
-        .language-select-wrap:focus-within {
-            box-shadow: 0 0 0 2px var(--primary-glow);
-        }
-
         .language-select {
             appearance: none;
             -webkit-appearance: none;
@@ -303,52 +194,9 @@
             background: var(--btn-active-bg);
         }
 
-        .language-select-chevron {
-            position: absolute;
-            right: 9px;
-            width: 13px;
-            height: 13px;
-            color: var(--text-muted);
-            pointer-events: none;
-            transition: color 0.15s ease, transform 0.15s ease;
-        }
-
-        .language-select-wrap:hover .language-select-chevron,
-        .language-select-wrap:focus-within .language-select-chevron {
-            color: var(--btn-hover-text);
-        }
-
-        .language-select-wrap:active .language-select-chevron {
-            transform: scale(0.92);
-        }
-
         .language-select option {
             background: var(--bg-dark-secondary);
             color: var(--text-main);
-        }
-
-        .canvas-top-switch {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            margin: 0;
-            background: var(--btn-bg-subtle);
-            padding: 3px 8px;
-            border-radius: 6px;
-            border: none;
-            height: 32px;
-            box-sizing: border-box;
-        }
-
-        .canvas-top-switch .switch-label {
-            margin: 0;
-            font-size: 0.8rem;
-            font-weight: 500;
-            color: var(--text-secondary);
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            white-space: nowrap;
         }
 
         /* ===== 主舞台区域 (左侧信息栏与画布同级水平排布，保证画布永不被遮挡) ===== */
@@ -388,10 +236,6 @@
             scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
         }
 
-        .left-panel-header {
-            display: none !important;
-        }
-
         .left-info-panel .info-section {
             display: flex;
             flex-direction: column;
@@ -412,11 +256,6 @@
             color: rgba(255, 255, 255, 0.5);
             letter-spacing: 0.8px;
             text-transform: uppercase;
-        }
-
-        .info-file-chip,
-        .info-file-chip.loaded {
-            display: none !important;
         }
 
         .info-main-title {
@@ -448,10 +287,6 @@
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
-        }
-
-        .info-diff-badge {
-            display: none !important;
         }
 
         .diff-stats-list {

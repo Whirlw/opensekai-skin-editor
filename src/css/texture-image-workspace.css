@@ -1,5 +1,5 @@
 /* ============================================================================
- * texture-image-workspace.css - 贴图编辑工作区、RGB 调整、一键投皮与保存菜单
+ * texture-image-workspace.css - 贴图预览、裁剪、RGB 调整与保存操作
  * 由 src/css/style.css 按模块加载；顺序不可随意调整。
  * ========================================================================== */
 
@@ -246,148 +246,6 @@
             cursor: not-allowed;
         }
 
-        /* 一键投皮与描边切换开关 */
-        .texture-image-switch,
-        .texture-image-stroke-switch {
-            width: 38px;
-            height: 22px;
-        }
-
-        .texture-image-switch-track,
-        .texture-image-stroke-switch-track {
-            position: absolute;
-            inset: 0;
-            border-radius: 11px;
-            background: rgba(255, 255, 255, 0.14);
-            border: none;
-            transition: background 0.18s ease;
-        }
-
-        .texture-image-switch-track::after,
-        .texture-image-stroke-switch-track::after {
-            content: "";
-            position: absolute;
-            top: 3px;
-            left: 3px;
-            width: 16px;
-            height: 16px;
-            border-radius: 50%;
-            background: rgba(255, 255, 255, 0.85);
-            transition: transform 0.18s ease, background 0.18s ease;
-        }
-
-        .texture-image-switch input:checked + .texture-image-switch-track,
-        .texture-image-stroke-switch input:checked + .texture-image-stroke-switch-track {
-            background: var(--primary);
-        }
-
-        .texture-image-switch input:checked + .texture-image-switch-track::after,
-        .texture-image-stroke-switch input:checked + .texture-image-stroke-switch-track::after {
-            transform: translateX(16px);
-            background: var(--text-main);
-        }
-
-        .texture-image-switch input:disabled + .texture-image-switch-track,
-        .texture-image-stroke-switch input:disabled + .texture-image-stroke-switch-track {
-            opacity: 0.35;
-            cursor: not-allowed;
-        }
-
-        .texture-image-long-body-status,
-        .texture-image-stretch-target {
-            padding: 8px 9px;
-            color: var(--text-muted);
-            background: rgba(0, 0, 0, 0.18);
-            border-left: 2px solid var(--border-medium);
-            border-radius: 6px;
-            font-size: 0.69rem;
-            line-height: 1.45;
-        }
-
-        .texture-image-long-body-status.is-ready,
-        .texture-image-stretch-target.is-ready {
-            color: var(--text-secondary);
-            border-left-color: var(--border-pink);
-        }
-
-        .texture-image-stretch-target.is-idle {
-            color: rgba(255, 255, 255, 0.46);
-        }
-
-        .texture-image-long-body-controls {
-            margin-top: 10px;
-        }
-
-        .texture-image-long-body-fade {
-            display: grid;
-            grid-template-columns: auto minmax(0, 1fr) 36px;
-            align-items: center;
-            gap: 8px;
-            margin-top: 9px;
-            color: var(--text-muted);
-            font-size: 0.69rem;
-        }
-
-        .texture-image-long-body-fade input[type="range"] {
-            width: 100%;
-        }
-
-        .texture-image-long-body-fade span:last-child {
-            color: var(--text-muted);
-            font-family: var(--font-clean);
-            font-variant-numeric: tabular-nums;
-            text-align: right;
-        }
-
-        .texture-image-long-body-progress {
-            margin-top: 11px;
-            padding: 8px 9px;
-            border-radius: 6px;
-            background: rgba(0, 0, 0, 0.2);
-            border: none;
-        }
-
-        .texture-image-long-body-progress-head {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 10px;
-            color: var(--text-muted);
-            font-size: 0.67rem;
-        }
-
-        .texture-image-long-body-progress-head span:last-child {
-            flex-shrink: 0;
-            font-family: var(--font-clean);
-            font-variant-numeric: tabular-nums;
-        }
-
-        .texture-image-long-body-progress-track {
-            height: 5px;
-            margin-top: 7px;
-            overflow: hidden;
-            border-radius: 3px;
-            background: rgba(255, 255, 255, 0.09);
-        }
-
-        .texture-image-long-body-progress-bar {
-            width: 0;
-            height: 100%;
-            border-radius: inherit;
-            background: linear-gradient(90deg, var(--primary), #ff9bc5);
-            transition: width 0.15s ease;
-        }
-
-        .texture-image-long-body-progress.is-indeterminate .texture-image-long-body-progress-bar {
-            width: 42% !important;
-            animation: textureLongBodyProgress 1.05s ease-in-out infinite;
-        }
-
-        @keyframes textureLongBodyProgress {
-            0% { margin-left: -42%; }
-            100% { margin-left: 100%; }
-        }
-
         /* 底部操作栏与分段保存菜单 */
         .texture-image-footer {
             display: flex;
@@ -416,83 +274,6 @@
             border-radius: 6px;
         }
 
-        .texture-image-save-actions.has-menu .texture-image-save-btn,
-        .texture-image-save-actions:has(.texture-image-save-menu-btn:not([style*="display: none"]):not([hidden])) .texture-image-save-btn {
-            border-radius: 6px 0 0 6px;
-        }
-
-        .texture-image-save-menu-btn {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            width: 34px;
-            min-width: 34px;
-            padding: 0;
-            color: rgba(255, 255, 255, 0.9);
-            background: var(--btn-bg);
-            border: none;
-            border-left: 1px solid rgba(0, 0, 0, 0.28);
-            border-radius: 0 6px 6px 0;
-            cursor: pointer;
-            transition: all 0.15s ease;
-            box-shadow: none !important;
-        }
-
-        .texture-image-save-menu-btn[aria-expanded="true"] {
-            color: var(--btn-hover-text) !important;
-            background: var(--btn-hover-bg) !important;
-            border-left-color: transparent;
-            box-shadow: none !important;
-            transform: none !important;
-        }
-
-        .texture-image-save-menu {
-            position: absolute;
-            right: 0;
-            bottom: calc(100% + 7px);
-            z-index: 8;
-            width: 214px;
-            padding: 6px;
-            background: var(--bg-surface-elevated);
-            border-radius: 8px;
-            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.58);
-        }
-
-        .texture-image-save-menu-item {
-            display: block;
-            width: 100%;
-            padding: 9px 10px;
-            color: rgba(255, 255, 255, 0.86);
-            background: transparent;
-            border: none;
-            border-radius: 5px;
-            font: inherit;
-            font-size: 0.72rem;
-            line-height: 1.35;
-            text-align: left;
-            cursor: pointer;
-        }
-
-        .texture-image-save-menu-item:hover,
-        .texture-image-save-menu-item:focus-visible {
-            color: var(--text-main);
-            background: rgba(255, 102, 170, 0.16);
-            outline: none;
-        }
-
-        .texture-image-save-menu-divider {
-            height: 1px;
-            margin: 5px 4px;
-            background: var(--border-subtle);
-        }
-
-        .texture-image-save-menu-label {
-            padding: 4px 10px 3px;
-            color: rgba(255, 255, 255, 0.38);
-            font-size: 0.62rem;
-            line-height: 1.3;
-        }
-
         @media (max-width: 820px) {
             .texture-image-dialog {
                 height: 90vh;
@@ -509,81 +290,18 @@
                 justify-content: flex-end;
             }
 
-            .texture-image-save-menu {
-                width: min(214px, calc(100vw - 64px));
-            }
-
-            .texture-image-editor-view,
-            .texture-image-creator-view {
+            .texture-image-editor-view {
                 flex-direction: column;
                 overflow-y: auto;
             }
 
-            .texture-image-preview-panel,
-            .texture-image-creator-preview-panel {
+            .texture-image-preview-panel {
                 min-height: 240px;
                 flex: 0 0 240px;
             }
 
-            .texture-image-controls,
-            .texture-image-creator-controls {
+            .texture-image-controls {
                 width: 100%;
                 overflow: visible;
-            }
-
-            .texture-image-picker-grid .param-cards-grid,
-            .texture-image-library-grid {
-                grid-template-columns: 1fr;
-            }
-
-            .texture-image-picker-grid .texture-param-combo {
-                flex-wrap: wrap;
-            }
-
-            .texture-image-picker-grid .texture-path-input {
-                flex: 1 1 160px;
-            }
-
-            .texture-image-picker-grid .texture-edit-main-btn,
-            .texture-image-picker-grid .texture-upload-dropdown {
-                flex: 1 1 auto;
-            }
-
-            .texture-image-picker-grid .texture-edit-mode-menu,
-            .texture-image-picker-grid .texture-upload-menu {
-                right: auto;
-                left: 0;
-            }
-
-            .texture-image-picker-grid .texture-upload-main-btn {
-                width: 100%;
-                justify-content: center;
-            }
-
-            .comboburst-group-dialog {
-                height: 90vh;
-            }
-
-            .comboburst-group-dialog .anim-texture-body {
-                flex-direction: column;
-                overflow-y: auto;
-            }
-
-            .comboburst-group-dialog .anim-frames-scroll {
-                flex: 0 0 auto;
-                min-height: 190px;
-                overflow: visible;
-                padding: 12px;
-            }
-
-            .comboburst-group-preview-panel {
-                width: 100%;
-                flex: 0 0 auto;
-                padding: 12px;
-            }
-
-            .comboburst-group-preview-wrap {
-                width: min(300px, 100%);
-                align-self: center;
             }
         }

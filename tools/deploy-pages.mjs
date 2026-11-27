@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const toolsDir = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(toolsDir, '..');
 const siteDir = path.join(root, 'site');
-const stageDir = path.join(os.tmpdir(), 'osu-skin-site');
+const stageDir = path.join(os.tmpdir(), 'opensekai-atlas-site');
 
 const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 const args = [
@@ -20,7 +20,7 @@ const args = [
   'deploy',
   '.',
   '--project-name',
-  'osu-mania-skin-editor',
+  process.env.CLOUDFLARE_PAGES_PROJECT || 'opensekai-atlas-editor',
   '--branch',
   'main',
   '--commit-dirty=true'

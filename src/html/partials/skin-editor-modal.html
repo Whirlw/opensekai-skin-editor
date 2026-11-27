@@ -12,84 +12,13 @@
                         </svg>
                     </div>
                     <div class="header-titles">
-                        <h2>详细设置</h2>
+                        <h2>详细设置 · 资源包</h2>
                     </div>
                 </div>
                 <div class="skin-editor-header-actions">
                     <button type="button" class="btn-icon" id="dockSkinEditorBtn" title="恢复靠右吸附位置">⤺</button>
                     <button type="button" class="btn-icon" id="collapseSkinEditorBtn" title="折叠/展开窗口">−</button>
                     <button type="button" class="btn-icon" id="closeSkinEditorBtn" title="关闭面板 (Esc)">✕</button>
-                </div>
-            </div>
-
-            <div class="skin-editor-toolbar">
-                <div class="search-box">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <circle cx="11" cy="11" r="8"></circle>
-                        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-                    </svg>
-                    <input type="text" id="paramSearchInput" placeholder="快速搜索参数名、中文名称或说明 (如: 判定线, ColumnWidth, 402)...">
-                    <button type="button" class="clear-search-btn" id="clearSearchBtn" title="清空搜索">✕</button>
-                </div>
-                <div class="key-selector-group" id="keySelectorGroup">
-                    <span class="key-label">Mania 键位:</span>
-                    <div class="key-pills" id="keyPillsContainer">
-                        <!-- 动态生成的 4K, 7K 等键数按钮 -->
-                    </div>
-                </div>
-            </div>
-
-            <!-- 分类标签页导航 -->
-            <div class="skin-editor-tabs" id="skinEditorTabs">
-                <button type="button" class="tab-btn active" data-tab="mania">Mania 模式 (<span id="activeKeyCountTabLabel">4K</span>)</button>
-                <button type="button" class="tab-btn" data-tab="fonts">字体与数字</button>
-                <button type="button" class="tab-btn" data-tab="general">基础设置</button>
-                <button type="button" class="tab-btn" id="hitsoundEditorTabBtn" data-tab="hitsounds">音效</button>
-                <button type="button" class="tab-btn" data-tab="raw">skin.ini文本</button>
-            </div>
-
-            <!-- 参数列表容器 -->
-            <div class="skin-editor-body" id="skinEditorBody">
-                <div class="skin-source-required-state" id="skinEditorSkinRequired" role="status" aria-live="polite" aria-hidden="true">
-                    <div class="skin-source-required-icon" aria-hidden="true">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="34" height="34">
-                            <path d="M21 15V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10"></path>
-                            <path d="m3 16 5-5 4 4 2-2 3 3"></path>
-                            <circle cx="9" cy="7" r="1.5"></circle>
-                            <path d="M19 16v6"></path>
-                            <path d="m16 19 3-3 3 3"></path>
-                        </svg>
-                    </div>
-                    <div class="skin-source-required-title">请导入谱面和皮肤</div>
-                    <div class="skin-source-required-actions">
-                        <button type="button" class="btn btn-secondary" data-startup-required-action="beatmap">导入谱面</button>
-                        <button type="button" class="btn btn-secondary" data-skin-source-action="import" data-startup-required-action="skin">导入皮肤</button>
-                        <button type="button" class="btn btn-primary" data-skin-source-action="default" data-startup-required-action="skin">从默认皮肤开始</button>
-                    </div>
-                </div>
-                <div class="param-list-container" id="paramListContainer">
-                    <!-- 参数卡片动态渲染 -->
-                </div>
-                <div class="raw-ini-container" id="rawIniContainer" style="display: none;">
-                    <div class="raw-ini-toolbar">
-                        <span>预览当前修改并逆向计算生成的完整 skin.ini 内容：</span>
-                        <button type="button" class="copy-raw-btn" id="copyRawIniBtn">复制全文</button>
-                    </div>
-                    <textarea id="rawIniTextarea" readonly spellcheck="false"></textarea>
-                </div>
-            </div>
-
-            <input type="file" id="hitsoundReplaceInput" accept=".wav,.mp3,.ogg,audio/wav,audio/mpeg,audio/ogg" hidden>
-
-            <!-- 底部操作栏 -->
-            <div class="skin-editor-footer">
-                <div class="footer-left"></div>
-                <div class="footer-right">
-                    <button type="button" class="footer-btn" id="modalUndoBtn" title="撤回上一步操作 (快捷键 Ctrl+Z)" style="opacity: 0.45; cursor: not-allowed;">撤回 (Ctrl+Z)</button>
-                    <button type="button" class="footer-btn" id="modalRevertSkinBtn" title="将所有修改过的参数和贴图复原为导入时的原始状态">复原初始皮肤</button>
-                    <button type="button" class="footer-btn" id="resetSkinParamsBtn">恢复此组默认值</button>
-                    <button type="button" class="footer-btn" id="modalExportOskBtn">导出为 .osk</button>
-                    <button type="button" class="footer-btn" id="modalExportZipBtn">导出为 .zip</button>
                 </div>
             </div>
         </div>

@@ -144,7 +144,7 @@ async function renderAssets(svg) {
         ctx.font = 'bold 18px "Microsoft YaHei", "Segoe UI", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('osu!mania 可视化皮肤编辑器', splashWidth / 2, 122);
+        ctx.fillText('OpenSekai Atlas 资源包编辑器', splashWidth / 2, 122);
 
         // Extraction hint
         ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
@@ -157,7 +157,7 @@ async function renderAssets(svg) {
         const barY = 180;
         ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
         ctx.fillRect(barX, barY, barW, 4);
-        ctx.fillStyle = '#ea68a2'; // osu! pink
+        ctx.fillStyle = '#ea68a2';
         ctx.fillRect(barX, barY, Math.round(barW * 0.45), 4);
 
         // Tip text
