@@ -22,7 +22,7 @@ const AtlasNativePreview = (() => {
   function request(project, shot, selections, quitWhenDone) {
     return {
       outDir: 'frames',
-      width: 1920, height: 1080, quitWhenDone,
+      width: AtlasStudio.captureWidth, height: 1080, quitWhenDone,
       editorPreview: {
         id: crypto.randomUUID(),
         packId: project.manifest.packId,

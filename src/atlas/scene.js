@@ -12,6 +12,7 @@ const AtlasScene = (() => {
     fakePerfect = true,
     resultEvent = 'clear',
     resultBackdropTime = null,
+    lastResultCueCycle = null,
     focused = '',
     audition = new Map(),
     slots = new Map(),
@@ -1012,16 +1013,37 @@ const AtlasScene = (() => {
     );
   }
   const resultTrees = new Map();
-  function result(c, t, event, loop) {
-    const stem = 'resultFx.' + event,
-      clip = atlasResultClips[event],
-      sequence = slots.get(stem);
-    const duration =
-      sequence?.kind === 'sequence'
-        ? Math.max(...sequence.layers.map(l => l.frames.reduce((a, f) => a + f.durationMs, 0)))
-        : clip.duration * 1000;
-    if (loop) t = (t + 800) % (duration + 650);
-    const fade = Math.min(1, t / 200);
+  const resultDelay = 1000, backdropFade = 200;
+  function resultSound(event) {
+    const cleared = ['clear', 'fullCombo', 'allPerfect'].includes(event);
+    if (cleared) sound('audio.' + event);
+    const voice = 'audio.' + (cleared ? event : 'finish') + 'Voice';
+    if (slots.has(voice)) sound(voice);
+  }
+  function resultPeriod(event) {
+    const sequence = slots.get('resultFx.' + event);
+    const duration = sequence?.kind === 'sequence'
+      ? Math.max(...sequence.layers.map(l => l.frames.reduce((a, f) => a + f.durationMs, 0)))
+      : atlasResultClips[event].duration * 1000;
+    return resultDelay + backdropFade + duration + 650;
+  }
+  function previewResult(c, now, event, period) {
+    const cycle = Math.floor(now / period);
+    const elapsed = now % period - resultDelay;
+    if (elapsed < 0) {
+      lastResultCueCycle = null;
+      return;
+    }
+    if (isSeeking || audio.seeking) lastResultCueCycle = cycle;
+    else if (isPlaying && lastResultCueCycle !== cycle) {
+      resultSound(event);
+      lastResultCueCycle = cycle;
+    }
+    result(c, elapsed, event);
+  }
+  function result(c, t, event) {
+    const stem = 'resultFx.' + event, clip = atlasResultClips[event];
+    const fade = Math.min(1, t / backdropFade);
     c.save();
     c.globalAlpha *= 0.5 * Math.sqrt(1 - (1 - fade) ** 2);
     // FrontUIView keeps the backdrop's local scale when a pack replaces its 1×1 world-unit sprite.
@@ -1030,8 +1052,8 @@ const AtlasScene = (() => {
       c.fillRect(view.left, view.top, view.right - view.left, view.bottom - view.top);
     }
     c.restore();
-    if (t < 200) return;
-    t -= 200;
+    if (t < backdropFade) return;
+    t -= backdropFade;
     if (resultSequence(c, stem, mid, H / 2, t)) return;
     const layout = slots.get(stem + '.layout'),
       [x, y] = transform(layout, mid, H / 2);
@@ -1056,6 +1078,9 @@ const AtlasScene = (() => {
     c.scale(...(layout?.scale || [1, 1]));
     const seconds = t / 1000;
     for (const chain of resultTrees.get(event)) {
+      const renderer = chain.at(-1);
+      const active = renderer.active?.findLast(([time]) => time <= seconds);
+      if (active && !active[1]) continue;
       c.save();
       for (const n of chain) {
         c.translate(
@@ -1066,7 +1091,8 @@ const AtlasScene = (() => {
         c.scale(sampleCurve(n.sx, seconds, n.scale[0]), sampleCurve(n.sy, seconds, n.scale[1]));
         c.globalAlpha *= Math.min(1, Math.max(0, sampleCurve(n.aa, seconds, n.alpha ?? 1)));
       }
-      if (c.globalAlpha > 0) sprite(c, chain.at(-1).key, 0, 0);
+      if (renderer.additive) c.globalCompositeOperation = 'lighter';
+      if (c.globalAlpha > 0) sprite(c, renderer.key, 0, 0, { tint: renderer.tint });
       c.restore();
     }
     c.restore();
@@ -1080,7 +1106,7 @@ const AtlasScene = (() => {
     endTimes = visibleSegments.map(n => (maxEnd = Math.max(maxEnd, n.end)));
     events = visibleSegments.filter(n => !n.hidden);
     autoResultStart = events.length
-      ? events.reduce((end, note) => Math.max(end, note.end, note.start), 0) + 450
+      ? events.reduce((end, note) => Math.max(end, note.end, note.start), 0) + resultDelay
       : Infinity;
     resultBackdropTime = null;
   }
@@ -1097,7 +1123,8 @@ const AtlasScene = (() => {
   function draw(c, width, height, now) {
     if (!project || !width || !height) return;
     syncChart();
-    AtlasNativeTimeline.observe(project, revision, now, mode, resultEvent, fakePerfect, Boolean(draftTexture) || movingSlot);
+    const period = mode === 'result' ? resultPeriod(resultEvent) : Infinity;
+    AtlasNativeTimeline.observe(project, revision, now % period, mode, resultEvent, fakePerfect, Boolean(draftTexture) || movingSlot);
     hits = [];
     const scale = Math.min(width / W, height / H),
       ox = (width - W * scale) / 2,
@@ -1113,17 +1140,17 @@ const AtlasScene = (() => {
         // The transport still drives the result animation; its backdrop stays at scene entry.
         resultBackdropTime ??= now;
         hud(c, upper(events, resultBackdropTime), events.length, Infinity, resultBackdropTime);
-        result(c, now, resultEvent, true);
+        previewResult(c, now, resultEvent, period);
         return;
       }
       if (now >= autoResultStart) {
         if (lastTime !== null && lastTime < autoResultStart) {
           const playCue = isPlaying && !isSeeking && now - lastTime < 250;
           stopSounds();
-          if (playCue) sound('audio.allPerfect');
+          if (playCue) resultSound('allPerfect');
         }
         hud(c, events.length, events.length, Infinity, autoResultStart);
-        result(c, now - autoResultStart, 'allPerfect', false);
+        result(c, now - autoResultStart, 'allPerfect');
         lastTime = isPlaying && !isSeeking ? now : null;
         return;
       }
@@ -1203,7 +1230,7 @@ const AtlasScene = (() => {
         c.save();
         c.translate(mid, H / 2 + 1.17 * ppu);
         c.scale(pop, pop);
-        sprite(c, key, 0, 0, { size: [310, 81] });
+        sprite(c, key, 0, 0);
         c.restore();
       }
       hud(c, count, events.length, elapsed, now);
@@ -1278,7 +1305,8 @@ const AtlasScene = (() => {
       requestDraw();
     },
     setMode(next, event = 'clear') {
-      if (next !== mode) {
+      if (next !== mode || event !== resultEvent) {
+        lastResultCueCycle = null;
         stopSounds();
         resultBackdropTime = null;
       }

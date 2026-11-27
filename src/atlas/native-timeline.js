@@ -161,7 +161,7 @@ const AtlasNativeTimeline = (() => {
       if (label.textContent !== reason) label.textContent = reason;
       return;
     }
-    const key = [revision, Math.round(ms), mode, event, perfect, scrollSpeed, bgDim].join('/');
+    const key = [revision, Math.round(ms), mode, event, perfect, scrollSpeed, bgDim, AtlasStudio.captureWidth].join('/');
     if (target?.key === key && target.chart === chart && target.project === project) return;
     const shot = { kind: mode === 'result' ? 'finish' : 'live', times: [Math.max(0, Math.round(ms)) / 1000], fakePerfect: perfect };
     if (mode === 'result') shot.finishAnimation = AtlasNativePreview.animations[event];

@@ -79,7 +79,19 @@ const AtlasStudio = (() => {
   autoJudgment.add(new Option('自动游玩 · PERFECT', 'perfect'));
   autoJudgment.add(new Option('自动游玩 · AUTO', 'auto'));
   autoJudgment.onchange = () => AtlasScene.setFakePerfect(autoJudgment.value === 'perfect');
-  preview.append(tag, scenes, results, autoJudgment, reset);
+  const aspect = document.createElement('select');
+  aspect.id = 'atlasAspect';
+  const aspectLabel = document.createElement('label');
+  aspectLabel.className = 'info-section-tag';
+  aspectLabel.htmlFor = aspect.id;
+  aspectLabel.textContent = '横屏比例';
+  for (const numerator of [16, 18, 19.5, 20])
+    aspect.add(new Option(numerator + ':9', String(numerator * 120)));
+  aspect.onchange = () => {
+    byId('stageViewport').style.setProperty('--stage-ratio', Number(aspect.value) / 1080);
+    drawFrame();
+  };
+  preview.append(tag, scenes, results, autoJudgment, aspectLabel, aspect, reset);
   byId('leftInfoPanel').append(preview);
   preview.id = 'atlasSceneSettings';
   preview.hidden = true;
@@ -156,5 +168,5 @@ const AtlasStudio = (() => {
   ui.effectsVolumeMuteBtn.addEventListener('click', AtlasLiveAudio.volume);
   audio.addEventListener('pause', () => AtlasScene.stopSounds());
   audio.addEventListener('seeking', () => AtlasScene.stopSounds());
-  return { show, tab };
+  return { show, tab, get captureWidth() { return Number(aspect.value); } };
 })();

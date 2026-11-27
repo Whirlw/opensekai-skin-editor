@@ -184,13 +184,13 @@
             display: none;
         }
 
-        .canvas-wrapper:fullscreen .fullscreen-btn .enter-icon,
-        .canvas-wrapper:-webkit-full-screen .fullscreen-btn .enter-icon {
+        .stage-viewport:fullscreen .fullscreen-btn .enter-icon,
+        .stage-viewport:-webkit-full-screen .fullscreen-btn .enter-icon {
             display: none;
         }
 
-        .canvas-wrapper:fullscreen .fullscreen-btn .exit-icon,
-        .canvas-wrapper:-webkit-full-screen .fullscreen-btn .exit-icon {
+        .stage-viewport:fullscreen .fullscreen-btn .exit-icon,
+        .stage-viewport:-webkit-full-screen .fullscreen-btn .exit-icon {
             display: block;
         }
 

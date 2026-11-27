@@ -370,7 +370,7 @@ test('原生音符的投影和结算背景保持预制体比例', async ({ page 
         const cx = c.width / 2 + x * scale,
           cy = c.height / 2 + y * scale;
         AtlasScene.setMode(mode, 'clear');
-        AtlasScene.draw(c.getContext('2d'), c.width, c.height, 500);
+        AtlasScene.draw(c.getContext('2d'), c.width, c.height, mode === 'result' ? 1500 : 500);
         return AtlasScene.pick(cx, cy, c.width, c.height)?.key;
       },
       [mode, x, y]
@@ -814,6 +814,70 @@ test('连续打击同一轨道时地面闪光从最后一次打击重新计时',
   ]);
 });
 
+test('窗口和全屏只缩放所选的横屏比例，原版截图请求使用相同尺寸', async ({ page }) => {
+  await page.goto('/');
+  await page.click('#startupUseDefaultSkinBtn');
+  const aspect = page.getByLabel('横屏比例');
+  const stage = page.locator('#gameCanvas');
+  async function check(width) {
+    await expect.poll(async () => {
+      const box = await stage.boundingBox();
+      return Math.abs(box.width - box.height * width / 1080);
+    }).toBeLessThan(1);
+    const spec = await page.evaluate(() =>
+      AtlasNativePreview.request({ manifest: {} }, {}, {}, false));
+    expect([spec.width, spec.height]).toEqual([width, 1080]);
+  }
+  await check(1920);
+  for (const width of [2160, 2340, 2400]) {
+    await aspect.selectOption(String(width));
+    await check(width);
+  }
+  await page.setViewportSize({ width: 780, height: 950 });
+  await check(2400);
+  await page.locator('#fullscreenBtn').click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.id)).toBe('stageViewport');
+  await check(2400);
+  await page.evaluate(() => document.exitFullscreen());
+  await check(2400);
+});
+
+test('AUTO 保留原图比例，FC 光晕使用预制体染色与加法混合', async ({ page }) => {
+  await page.goto('/');
+  await page.click('#startupUseDefaultSkinBtn');
+  await page.locator('#atlasAutoJudgment').selectOption('auto');
+  await page.waitForFunction(() => ['sprites-1.png', 'result-1.png'].every(
+    name => AtlasScene.image('builtin:' + name)?.naturalWidth));
+  const actual = await page.evaluate(() => {
+    const stage = document.createElement('canvas');
+    stage.width = 640;
+    stage.height = 360;
+    const c = stage.getContext('2d');
+    const paint = c.drawImage.bind(c);
+    let auto, glow;
+    c.drawImage = (image, ...args) => {
+      const [x, y, w, h] = args;
+      if (x === 887 && y === 1918 && w === 201 && h === 82) auto = args.slice(-2);
+      if (image instanceof HTMLCanvasElement && image.width === 118 && image.height === 120) {
+        const rgba = image.getContext('2d').getImageData(59, 60, 1, 1).data;
+        glow = [c.globalCompositeOperation, ...rgba];
+      }
+      paint(image, ...args);
+    };
+    AtlasScene.draw(c, 640, 360, currentBeatmap.atlasNotes.find(n => !n.hidden).start + 60);
+    AtlasScene.setMode('result', 'fullCombo');
+    AtlasScene.draw(c, 640, 360, 1500);
+    return { auto, glow };
+  });
+  expect(actual.auto).toEqual([201, 82]);
+  expect(actual.glow[0]).toBe('lighter');
+  const [, red, green, blue, alpha] = actual.glow;
+  expect(alpha).toBe(255);
+  expect(red).toBeGreaterThan(blue);
+  expect(blue).toBeGreaterThan(green);
+  expect(red).toBeLessThanOrEqual(128);
+});
+
 test('结算场景独立播放，切回打歌不会补发结算期间的打击', async ({ page }) => {
   await page.goto('/');
   await page.click('#startupUseDefaultSkinBtn');
@@ -886,13 +950,14 @@ test('结算场景独立播放，切回打歌不会补发结算期间的打击',
       const sameBackdrop = frame === c.toDataURL();
       draw(1460);
       const preview = [bursts, holds, ...cues];
+      cues.length = 0;
       mode('live');
       draw(285);
       const resumed = [bursts > 0, holds > 0, ...cues];
       draw(305);
-      draw(1420);
-      draw(1460);
-      draw(1480);
+      draw(1980);
+      draw(2000);
+      draw(2020);
       return { live, preview, sameBackdrop, resumed, clears, cues };
     } finally {
       currentBeatmap = beatmap;
@@ -903,11 +968,44 @@ test('结算场景独立播放，切回打歌不会补发结算期间的打击',
     }
   });
   expect(actual.live).toEqual([true, true, 'audio.perfect']);
-  expect(actual.preview).toEqual([0, 0]);
+  expect(actual.preview).toEqual([0, 0, 'audio.clear']);
   expect(actual.sameBackdrop).toBe(true);
   expect(actual.resumed).toEqual([true, true]);
   expect(actual.clears).toBeGreaterThanOrEqual(2);
   expect(actual.cues).toEqual(['audio.perfect', 'audio.allPerfect']);
+});
+
+test('五种结算按资源槽播放，反复绘制同一帧只触发一次', async ({ page }) => {
+  const zip = await JSZip.loadAsync(await fs.readFile(fixture));
+  const file = Object.keys(zip.files).find(name => name.endsWith('.wav'));
+  const voices = ['clearVoice', 'fullComboVoice', 'allPerfectVoice', 'finishVoice'];
+  const slots = Object.fromEntries(voices.map(voice => ['audio.' + voice, { file }]));
+  zip.file('pack.json', JSON.stringify({ schemaVersion: 1, packId: 'test.voices', version: '1',
+    groups: [{ id: 'voice', category: 'audio', slots }] }));
+  await page.goto('/');
+  await page.setInputFiles('#zipInput', { name: 'voices.zip', mimeType: 'application/zip',
+    buffer: await zip.generateAsync({ type: 'nodebuffer' }) });
+  await expect(page.locator('#packTitle')).toHaveText('test.voices');
+  const played = await page.evaluate(() => {
+    const cues = [], play = AtlasLiveAudio.one;
+    AtlasLiveAudio.one = key => cues.push(key);
+    const c = document.createElement('canvas').getContext('2d');
+    try {
+      for (const event of ['clear', 'fullCombo', 'allPerfect', 'lifeZero', 'failure']) {
+        AtlasScene.setMode('result', event);
+        isPlaying = false;
+        AtlasScene.draw(c, 300, 150, 1200);
+        isPlaying = true;
+        for (const ms of [990, 1000, 1000, 1010]) AtlasScene.draw(c, 300, 150, ms);
+      }
+    } finally {
+      isPlaying = false;
+      AtlasLiveAudio.one = play;
+    }
+    return cues;
+  });
+  expect(played).toEqual(['audio.clear', 'audio.clearVoice', 'audio.fullCombo', 'audio.fullComboVoice',
+    'audio.allPerfect', 'audio.allPerfectVoice', 'audio.finishVoice', 'audio.finishVoice']);
 });
 
 test('两套点击模板的判定框宽度与轨道对齐，资源包缩放围绕命中点生效', async ({ page }) => {
@@ -1193,9 +1291,7 @@ test('实机时间轴等待旧任务结束后只显示最新请求，并校验�
     await write(root, 'opensekai-timeline.txt', 'OpenSekai timeline v1');
     window.showDirectoryPicker = async () => root;
     const canvas = document.createElement('canvas');
-    canvas.width = 1920;
-    canvas.height = 1080;
-    const png = await new Promise(resolve => canvas.toBlob(resolve));
+
     // Replay a response through the same file protocol as ScreenshotSession.
     window.takeTimelineRequest = async () => {
       for await (const dir of root.values()) {
@@ -1207,11 +1303,14 @@ test('实机时间轴等待旧任务结束后只显示最新请求，并校验�
           await dir.removeEntry(f.name);
           window.replyTimeline = async valid => {
             const frames = await dir.getDirectoryHandle('frames', { create: true });
-            await write(frames, 'capture.png', png);
+            const { width, height } = req;
+            canvas.width = width;
+            canvas.height = height;
+            await write(frames, 'capture.png', await new Promise(resolve => canvas.toBlob(resolve)));
             await write(frames, 'report.json', JSON.stringify({
               editorPreviewId: valid ? req.editorPreview.id : 'wrong-id', materialPackDigest: '73c7027d1512575d756b2d88cfaddb77397ba511f84d4ce93abbe6afb3fbfba3',
-              width: 1920, height: 1080, shots: [{ ok: true, kind: req.shots[0].kind, time: req.shots[0].times[0],
-                width: 1920, height: 1080, file: 'capture.png' }]
+              width, height, shots: [{ ok: true, kind: req.shots[0].kind, time: req.shots[0].times[0],
+                width, height, file: 'capture.png' }]
             }));
             await write(dir, 'request.status.json', '{"status":"done"}');
           };
@@ -1254,6 +1353,10 @@ test('实机时间轴等待旧任务结束后只显示最新请求，并校验�
   expect(finish.shots[0]).toMatchObject({ kind: 'finish', times: [0.1], finishAnimation: 'clear' });
   await page.evaluate(() => window.replyTimeline(true));
   await expect(page.locator('#atlasSceneSettings')).toContainText('末音符后 0.100 秒');
+  await page.getByLabel('横屏比例').selectOption('2340');
+  expect(await take()).toMatchObject({ width: 2340, height: 1080 });
+  await page.evaluate(() => window.replyTimeline(true));
+  await expect.poll(() => img.evaluate(el => el.naturalWidth)).toBe(2340);
   await page.click('#playPauseBtn');
   await expect(img).toHaveCount(0);
 

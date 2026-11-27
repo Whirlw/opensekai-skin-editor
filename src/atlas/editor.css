@@ -192,7 +192,8 @@ html[data-editor='atlas'] #skinEditorDialog {
   color: var(--text-secondary);
 }
 #atlasMode,
-#atlasResult {
+#atlasResult,
+#atlasAspect {
   max-width: 100%;
   border: none;
   border-radius: 5px;

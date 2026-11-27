@@ -3574,7 +3574,7 @@ function initLeftPanelUI() {
 }
 
 function toggleFullscreen() {
-  const elem = ui.canvasWrapper || canvas;
+  const elem = document.getElementById('stageViewport');
   if (!elem) return;
   if (!document.fullscreenElement && !document.webkitFullscreenElement) {
     if (elem.requestFullscreen) {

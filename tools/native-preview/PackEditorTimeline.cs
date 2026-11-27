@@ -82,7 +82,7 @@ namespace OpenSekai.EditorTools.Screenshots
                 string path = Path.Combine(dir, "request.json");
                 ShotRequest request = ShotRequest.Load(path);
                 if (request.editorPreview?.id != id || request.quitWhenDone || request.shots.Count != 1 ||
-                    request.width != 1920 || request.height != 1080)
+                    request.width is not (1920 or 2160 or 2340 or 2400) || request.height != 1080)
                     throw new InvalidDataException("Invalid pack editor timeline request.");
                 var shot = request.shots[0];
                 if (shot.times?.Count != 1 || shot.to.HasValue || shot.from.HasValue || !string.IsNullOrEmpty(shot.name))
