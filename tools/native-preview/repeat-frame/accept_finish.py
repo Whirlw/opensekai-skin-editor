@@ -42,7 +42,7 @@ def check_frame(directory, mode, preview_id=None, digest=None):
 
 
 def references(args, job):
-    for mode in MODES:
+    for mode in args.modes:
         dest = args.out / mode
         dest.mkdir()
         request = make_request(job, mode)
@@ -60,7 +60,7 @@ def references(args, job):
 
 
 def timeline(args, job):
-    for mode in MODES:
+    for mode in args.modes:
         check_frame(args.reference / mode, mode)
     if (args.bridge / "opensekai-timeline.txt").read_text(encoding="utf-8-sig").strip() != "OpenSekai timeline v1":
         raise ValueError("Connect the Unity exchange folder first")
@@ -71,7 +71,7 @@ def timeline(args, job):
     shutil.copy2(job / "pack.zip", session / "pack.zip")
     play_session = None
     rows = {}
-    for mode in MODES:
+    for mode in args.modes:
         request = make_request(job, mode)
         request_id = str(uuid.uuid4())
         request["quitWhenDone"] = False
@@ -113,10 +113,12 @@ def main():
     editor.add_argument("--bridge", type=Path, required=True)
     editor.add_argument("--reference", type=Path, required=True)
     for sub in (original, editor):
+        sub.add_argument("--mode", dest="modes", choices=MODES, action="append", help="capture this mode (default: all four)")
         sub.add_argument("--out", type=Path, required=True)
         sub.add_argument("--fixture", type=Path, default=Path(__file__).resolve().parent)
         sub.add_argument("--timeout", type=float, default=1200, help="seconds per capture")
     args = parser.parse_args()
+    args.modes = tuple(dict.fromkeys(args.modes or MODES))
     args.out.mkdir(parents=True, exist_ok=False)
     job = args.fixture / "job"
     return references(args, job) if args.action == "reference" else timeline(args, job)

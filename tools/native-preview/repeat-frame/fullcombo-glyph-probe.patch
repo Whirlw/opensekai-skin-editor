@@ -1,0 +1,61 @@
+--- a/Assets/Game/Editor/OpenSekai/Screenshots/ShotRequest.cs
++++ b/Assets/Game/Editor/OpenSekai/Screenshots/ShotRequest.cs
+@@ -136,6 +136,7 @@
+ 
+         /// <summary>finish: the end-of-live animation autoplay shows: allperfect | fullcombo | clear | finish | none.</summary>
+         public string finishAnimation = "allperfect";
++        public string fullComboGlyphs;
+ 
+         /// <summary>live/info/finish: the simulated frame rate the frames are stepped at.</summary>
+         public int fps = 60;
+--- a/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs
++++ b/Assets/Game/Editor/OpenSekai/Screenshots/ScreenshotDriver.cs
+@@ -851,6 +851,16 @@
+             return true;
+         }
+ 
++        private static SpriteRenderer[] FullComboGlyphs()
++        {
++            var view = UnityEngine.Object.FindFirstObjectByType<LiveResultView>();
++            var root = view == null ? null : view.transform.Find("fx_result_full_combo_v2(Clone)/root/Text");
++            if (root == null) throw new InvalidOperationException("Missing FULL COMBO text template");
++            var names = new[] { "F", "U", "L1", "L2", "C", "O1", "M", "B", "O2", "!" };
++            return names.Select(name => root.Find(name)?.GetComponent<SpriteRenderer>() ??
++                throw new InvalidOperationException("Missing FULL COMBO glyph " + name)).ToArray();
++        }
++
+         /// <summary>The end of a live: fast-forward until every note is done, then count frames from there.</summary>
+         private IEnumerator FinishShot(Shot shot)
+         {
+@@ -879,9 +889,31 @@
+             foreach (float offset in CaptureTimes(shot, 2f))
+             {
+                 int target = startFrame + Mathf.RoundToInt(offset / frame);
++                var probe = shot.fullComboGlyphs;
++                SpriteRenderer[] glyphs = null;
+                 while (Time.frameCount < target)
+                 {
++                    if (probe != null && Time.frameCount == target - 1)
++                    {
++                        if (shot.finishAnimation != "fullcombo" || !(probe == "all" || probe == "even" || probe == "odd"))
++                            throw new InvalidOperationException("Invalid FULL COMBO glyph probe");
++                        glyphs = FullComboGlyphs();
++                        if (probe != "all")
++                            for (int i = 0; i < glyphs.Length; i++)
++                                glyphs[i].forceRenderingOff = i % 2 != (probe == "even" ? 0 : 1);
++                    }
+                     yield return new WaitForEndOfFrame();
++                }
++                if (glyphs != null)
++                {
++                    var state = glyphs.Select(g => new {
++                        g.name, g.enabled, g.forceRenderingOff, g.sortingOrder, g.sortingLayerID,
++                        sprite = g.sprite?.name, material = g.sharedMaterial?.name,
++                        queue = g.sharedMaterial?.renderQueue, tint = new[] { g.color.r, g.color.g, g.color.b, g.color.a },
++                        matrix = Enumerable.Range(0, 16).Select(i => g.localToWorldMatrix[i]).ToArray()
++                    }).ToArray();
++                    File.WriteAllText(Path.Combine(_request.outDir, "fullcombo-glyphs.json"),
++                        JsonConvert.SerializeObject(new { probe, glyphs = state }, Formatting.Indented));
+                 }
+                 float actual = (Time.frameCount - startFrame) * frame;
+                 CaptureFrame(shot, FileStem(shot, offset), "finish +" + actual.ToString("0.000") + "s (last note done at "
