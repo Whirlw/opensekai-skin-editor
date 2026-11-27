@@ -312,19 +312,72 @@ index ee7c547..3135ec8 100644
  			float alpha, LiveSpriteSkin skin)
  		{
 diff --git a/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveFrontView.cs b/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveFrontView.cs
-index 0b28c1e..aba718c 100644
+index 0b28c1e..31aa1b1 100644
 --- a/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveFrontView.cs
 +++ b/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveFrontView.cs
-@@ -169,6 +169,9 @@ namespace Sekai.Live
+@@ -169,6 +169,10 @@ namespace Sekai.Live
  			noteShowRateView?.Setup(controller?.Settings);
  			consecutiveAutoLiveView?.Setup(OnConsecutiveAutoLivePause, OnConsecutiveAutoLiveResume, OnConsecutiveAutoLiveFinish, frontViewCamera);
  			laneView?.Setup(controller?.Settings, boot?.LaneSkin);
 +#if UNITY_EDITOR
 +			if (boot?.PackEditorPreview == true) laneView?.OrderPreviewDividers();
++			if (liveResultView != null) liveResultView.PackEditorPreview = boot?.PackEditorPreview == true;
 +#endif
  			SetupNotesView();
  			SetupTapEffect();
  			RefreshScreenDependentLayout(force: true);
+diff --git a/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveResultView.cs b/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveResultView.cs
+index 1007782..1b07ddd 100644
+--- a/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveResultView.cs
++++ b/Assets/Game/Runtime/OpenSekai.Game/Live/View/LiveResultView.cs
+@@ -12,6 +12,13 @@ namespace Sekai.Live
+ 		[SerializeField]
+ 		private SpriteRenderer background;
+ 
++#if UNITY_EDITOR
++		internal bool PackEditorPreview { private get; set; }
++
++		// Primitive order within the original FULL COMBO sprite batch, back to front.
++		private static readonly string[] FullComboDrawOrder = { "!", "O2", "B", "M", "O1", "C", "L2", "L1", "U", "F" };
++#endif
++
+ 		private bool _shouldPlayVoiceSE;
+ 		private MotionHandle _backgroundMotion;
+ 
+@@ -127,8 +134,33 @@ namespace Sekai.Live
+ 				{
+ 					renderers[i].sortingOrder += EFFECT_ORDER;
+ 				}
++#if UNITY_EDITOR
++				if (PackEditorPreview && prefabName == "fx_result_full_combo_v2")
++					OrderPreviewFullComboText(_instance.transform.Find("root/Text"));
++#endif
++			}
++		}
++
++#if UNITY_EDITOR
++		private static void OrderPreviewFullComboText(Transform text)
++		{
++			if (text == null) return;
++			var glyphs = new SpriteRenderer[FullComboDrawOrder.Length];
++			for (int i = 0; i < glyphs.Length; i++)
++			{
++				glyphs[i] = text.Find(FullComboDrawOrder[i])?.GetComponent<SpriteRenderer>();
++				if (glyphs[i] == null) return;
+ 			}
++
++			// Keep the original transform paths for the Animator. Text/add is also in this
++			// group and keeps its higher prefab order, above all ten letters.
++			var group = text.gameObject.AddComponent<UnityEngine.Rendering.SortingGroup>();
++			group.sortingLayerID = glyphs[0].sortingLayerID;
++			group.sortingOrder = glyphs[0].sortingOrder;
++			for (int i = 0; i < glyphs.Length; i++)
++				glyphs[i].sortingOrder = i;
+ 		}
++#endif
+ 
+ 		private void OnDisable() => StopPresentation();
+ 
 diff --git a/Assets/Game/Runtime/OpenSekai/App/Playback/PlayService.cs b/Assets/Game/Runtime/OpenSekai/App/Playback/PlayService.cs
 index 7cb4e03..3d7afeb 100644
 --- a/Assets/Game/Runtime/OpenSekai/App/Playback/PlayService.cs

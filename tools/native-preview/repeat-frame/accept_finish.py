@@ -59,7 +59,7 @@ def references(args, job):
     return True
 
 
-def timeline(args, job):
+def timeline(args, job, *, glyphs=None):
     for mode in args.modes:
         check_frame(args.reference / mode, mode)
     if (args.bridge / "opensekai-timeline.txt").read_text(encoding="utf-8-sig").strip() != "OpenSekai timeline v1":
@@ -73,6 +73,8 @@ def timeline(args, job):
     rows = {}
     for mode in args.modes:
         request = make_request(job, mode)
+        if glyphs is not None:
+            request["shots"][0]["fullComboGlyphs"] = glyphs
         request_id = str(uuid.uuid4())
         request["quitWhenDone"] = False
         request["editorPreview"]["id"] = request_id
