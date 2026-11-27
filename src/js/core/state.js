@@ -29,7 +29,6 @@ const ui = {
   bg: document.getElementById('bg-image'),
   stats: {
     diff: document.getElementById('stat-diff'),
-    keys: document.getElementById('stat-keys'),
     time: document.getElementById('stat-time'),
     notes: document.getElementById('stat-notes'),
     holds: document.getElementById('stat-holds')

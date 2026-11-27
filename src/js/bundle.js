@@ -26,13 +26,13 @@ window.ATLAS_I18N_EN = {
     皮肤: 'Skin',
     难度: 'Difficulty',
     时长: 'Length',
-    单键: 'Notes',
+    短音符: 'Short notes',
     长条: 'Long',
     歌曲标题: 'Song title',
     艺术家: 'Artist',
     难度名称: 'Difficulty name',
     歌曲总时长: 'Song length',
-    单键音符数: 'Normal note count',
+    短音符数: 'Short note count',
     长条音符数: 'Long note count',
     未选择: 'Not selected',
     展开面板: 'Expand panel',
@@ -517,7 +517,6 @@ const ui = {
   bg: document.getElementById('bg-image'),
   stats: {
     diff: document.getElementById('stat-diff'),
-    keys: document.getElementById('stat-keys'),
     time: document.getElementById('stat-time'),
     notes: document.getElementById('stat-notes'),
     holds: document.getElementById('stat-holds')
@@ -678,7 +677,6 @@ function updateStatsDisplay() {
   if (ui.stats.diff.parentElement) {
     ui.stats.diff.parentElement.title = `难度版本: ${bm.data.metadata.version}`;
   }
-  ui.stats.keys.innerText = bm.stats.keys;
   ui.stats.notes.innerText = bm.stats.notes;
   ui.stats.holds.innerText = bm.stats.holds;
   const secs = Math.floor(bm.stats.lengthMs / 1000);
@@ -741,20 +739,13 @@ function renderDiffDropdownMenu() {
   const currentIdx = parseInt(ui.diff.value, 10) || 0;
   const currentBm = beatmaps[currentIdx] || beatmaps[0];
   if (ui.diffLabel && currentBm && currentBm.data && currentBm.data.metadata) {
-    ui.diffLabel.textContent = `[${currentBm.data.metadata.version}] (${currentBm.stats.keys} 轨) ▾`;
+    ui.diffLabel.textContent = `[${currentBm.data.metadata.version}] ▾`;
   }
 
   beatmaps.forEach((bm, idx) => {
     const itemBtn = document.createElement('button');
     itemBtn.type = 'button';
     itemBtn.className = `dropdown-item${idx === currentIdx ? ' active' : ''}`;
-
-    const iconSpan = document.createElement('span');
-    iconSpan.className = 'icon';
-    const badge = document.createElement('span');
-    badge.className = 'diff-badge-icon';
-    badge.textContent = `${bm.stats.keys} 轨`;
-    iconSpan.appendChild(badge);
 
     const itemText = document.createElement('div');
     itemText.className = 'item-text';
@@ -771,12 +762,11 @@ function renderDiffDropdownMenu() {
     const m = Math.floor(durationSec / 60);
     const s = durationSec % 60;
     const durStr = `${m}:${s < 10 ? '0' : ''}${s}`;
-    desc.textContent = `${bm.stats.keys}  轨 | 音符: ${bm.stats.notes || 0} | 长条: ${bm.stats.holds || 0} | 时长: ${durStr}`;
+    desc.textContent = `短音符: ${bm.stats.notes || 0} | 长条: ${bm.stats.holds || 0} | 时长: ${durStr}`;
 
     itemText.appendChild(title);
     itemText.appendChild(desc);
 
-    itemBtn.appendChild(iconSpan);
     itemBtn.appendChild(itemText);
 
     itemBtn.onclick = async e => {

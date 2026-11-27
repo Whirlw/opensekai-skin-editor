@@ -211,7 +211,6 @@ const AtlasCharts = (() => {
       atlasDemo: timing.demo === true,
       data,
       stats: {
-        keys: 12,
         notes: notes.filter(n => !n.hidden && n.end === n.start).length,
         holds: notes.filter(n => n.end > n.start && n.kind !== 'guide').length,
         lengthMs
