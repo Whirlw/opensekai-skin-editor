@@ -428,6 +428,54 @@ test('默认舞台按遮罩显示曲绘，无封面谱恢复空窗框', async ({
   expect(empty.slice(2)).toEqual(covered.slice(2));
 });
 
+test('4:3 和宽屏从完整背景取景，中央贴图和曲绘遮罩在同一舞台比例下对齐', async ({ page }) => {
+  await page.goto('/');
+  await page.click('#startupUseDefaultSkinBtn');
+  await page.waitForFunction(() => hasCanvasBg && canvasBgImage?.naturalWidth &&
+    atlasJacketScene.flatMap(l => [l, ...[l.mask || []].flat()])
+      .every(l => !l.file || AtlasScene.image(l.file)?.naturalWidth));
+  const comparisons = await page.evaluate(() => {
+    function frame(w, h) {
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.canvas.width = w;
+      ctx.canvas.height = h;
+      // Capture the scene's baked background before the lane, notes and HUD are drawn.
+      const draw = ctx.drawImage.bind(ctx);
+      let baked;
+      ctx.drawImage = (img, ...args) => {
+        if (!baked && img instanceof HTMLCanvasElement)
+          baked = img.getContext('2d').getImageData(0, 0, w, h);
+        draw(img, ...args);
+      };
+      AtlasScene.draw(ctx, w, h, 0);
+      return baked;
+    }
+    const reference = frame(640, 360);
+    return [[640, 480], [800, 360]].map(([w, h]) => {
+      const expanded = frame(w, h).data;
+      const dx = (w - reference.width) / 2, dy = (h - reference.height) / 2;
+      let maxDifference = 0, borderColors = new Set();
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const d = (y * w + x) * 4;
+          if (x < dx || x >= w - dx || y < dy || y >= h - dy) {
+            borderColors.add((expanded[d] << 16) | (expanded[d + 1] << 8) | expanded[d + 2]);
+            continue;
+          }
+          const r = ((y - dy) * reference.width + x - dx) * 4;
+          for (let c = 0; c < 3; c++)
+            maxDifference = Math.max(maxDifference, Math.abs(expanded[d + c] - reference.data[r + c]));
+        }
+      }
+      return [maxDifference, borderColors.size];
+    });
+  });
+  for (const [difference, colors] of comparisons) {
+    expect(difference).toBeLessThanOrEqual(1);
+    expect(colors).toBeGreaterThan(32);
+  }
+});
+
 test('半透明音符和按住的长条在不同分辨率逐行保持原透明度', async ({ page }) => {
   await page.goto('/');
   const png = await page.evaluate(() => {
@@ -1070,7 +1118,66 @@ test('结算场景独立播放，切回打歌不会补发结算期间的打击',
   expect(actual.sameBackdrop).toBe(true);
   expect(actual.resumed).toEqual([true, true]);
   expect(actual.clears).toBeGreaterThanOrEqual(2);
-  expect(actual.cues).toEqual(['audio.perfect', 'audio.allPerfect']);
+  expect(actual.cues).toEqual(['audio.perfect']);
+});
+
+test('歌曲和结算分别归零，结算单次淡出并保持黑屏', async ({ page }) => {
+  await page.goto('/');
+  await page.click('#startupUseDefaultSkinBtn');
+  const song = page.getByLabel('歌曲进度'), finish = page.getByLabel('结算进度');
+  const mode = page.locator('#atlasMode'), play = page.locator('#playPauseBtn');
+  async function seek(slider, seconds) {
+    await slider.evaluate((el, t) => {
+      el.value = t;
+      el.dispatchEvent(new Event('input'));
+      el.dispatchEvent(new Event('change'));
+    }, seconds);
+  }
+  await seek(song, 2);
+  await mode.selectOption('result');
+  await expect(song).toBeHidden();
+  await expect(finish).toBeVisible();
+  await expect(finish).toHaveValue('0');
+  await expect(finish).toHaveAttribute('max', '7');
+  await seek(finish, 3);
+  await page.locator('#atlasResult').selectOption('fullCombo');
+  await expect(finish).toHaveValue('0');
+  await mode.selectOption('live');
+  await expect(song).toHaveValue('0');
+  await expect(finish).toBeHidden();
+
+  await play.click();
+  await expect.poll(() => page.evaluate(() => audio.currentTime)).toBeGreaterThan(0);
+  await mode.selectOption('result');
+  await expect.poll(async () => Number(await finish.inputValue())).toBeGreaterThan(0);
+  await play.click();
+  expect(await page.evaluate(() => [audio.paused, audio.currentTime, isPlaying])).toEqual([true, 0, false]);
+  const pixel = () => page.evaluate(() => {
+    drawFrame();
+    const { width, height } = canvas;
+    return Array.from(ctx.getImageData(Math.floor(width / 3), Math.floor(height / 2), 1, 1).data);
+  });
+  await seek(finish, 5);
+  const before = await pixel();
+  expect(Math.max(...before.slice(0, 3))).toBeGreaterThan(4);
+  await seek(finish, 6);
+  const middle = await pixel();
+  for (let channel = 0; channel < 3; channel++)
+    expect(Math.abs(middle[channel] - before[channel] * 0.25)).toBeLessThanOrEqual(1);
+  await seek(finish, 6.8);
+  await play.click();
+  await expect.poll(() => page.evaluate(() => isPlaying)).toBe(false);
+  await expect(finish).toHaveValue('7');
+  expect(await pixel()).toEqual([0, 0, 0, 255]);
+  await expect(page.locator('#remainTimeText')).toHaveText('-00:00');
+
+  // Finishing the song also enters the same independent presentation exactly once.
+  await mode.selectOption('live');
+  await seek(song, await song.evaluate(el => Number(el.max) - 0.2));
+  await play.click();
+  await expect(mode).toHaveValue('result');
+  await expect(finish).toBeVisible();
+  expect(await page.evaluate(() => audio.paused && isPlaying)).toBe(true);
 });
 
 test('五种结算按资源槽播放，反复绘制同一帧只触发一次', async ({ page }) => {
@@ -1455,9 +1562,9 @@ test('实机时间轴等待旧任务结束后只显示最新请求，并校验�
   await expect(img).toHaveCount(0);
   await page.locator('#atlasMode').selectOption('result');
   const finish = await take();
-  expect(finish.shots[0]).toMatchObject({ kind: 'finish', times: [0.1], finishAnimation: 'clear' });
+  expect(finish.shots[0]).toMatchObject({ kind: 'finish', times: [0], finishAnimation: 'clear' });
   await page.evaluate(() => window.replyTimeline(true));
-  await expect(page.locator('#atlasSceneSettings')).toContainText('末音符后 0.100 秒');
+  await expect(page.locator('#atlasSceneSettings')).toContainText('末音符后 0.000 秒');
   await page.getByLabel('横屏比例').selectOption('2340');
   expect(await take()).toMatchObject({ width: 2340, height: 1080 });
   await page.evaluate(() => window.replyTimeline(true));

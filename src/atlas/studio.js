@@ -167,7 +167,10 @@ const AtlasStudio = (() => {
   });
   ui.effectsVolumeRange.addEventListener('input', AtlasLiveAudio.volume);
   ui.effectsVolumeMuteBtn.addEventListener('click', AtlasLiveAudio.volume);
-  audio.addEventListener('pause', () => AtlasScene.stopSounds());
-  audio.addEventListener('seeking', () => AtlasScene.stopSounds());
-  return { show, tab, get captureWidth() { return Number(aspect.value); } };
+  function showSongResult() {
+    results.value = 'allPerfect';
+    scenes.value = 'result';
+    scenes.onchange();
+  }
+  return { show, tab, showSongResult, get captureWidth() { return Number(aspect.value); } };
 })();

@@ -450,7 +450,8 @@
             <div class="progress-section">
                 <span id="currentTimeText" class="time-label">00:00</span>
                 <div class="slider-wrapper">
-                    <input type="range" id="progressRange" class="progress-slider" min="0" max="100" value="0" step="0.05" disabled>
+                    <input type="range" id="progressRange" aria-label="歌曲进度" class="progress-slider" min="0" max="100" value="0" step="0.05" disabled>
+                    <input type="range" id="resultProgressRange" aria-label="结算进度" class="progress-slider" min="0" max="100" value="0" step="0.05" hidden disabled>
                 </div>
                 <span id="remainTimeText" class="time-label">-00:00</span>
             </div>

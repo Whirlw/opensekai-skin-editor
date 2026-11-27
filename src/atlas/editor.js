@@ -733,7 +733,7 @@
       return;
     }
     const seconds = input(finish ? '末个音符结束后的秒数' : '音乐时间（秒）',
-      finish ? '1.5' : Math.max(0, getPlaybackTimeSeconds()).toFixed(3));
+      Math.max(0, getPlaybackTimeSeconds()).toFixed(3));
     const note = el('p', '多个时间用逗号分隔。任务包含当前资源包、曲包和原版截图请求。');
     showDialog('导出实机定帧任务', [seconds, note], () => {
       const shot = { kind: finish ? 'finish' : 'live', times: AtlasNativePreview.times(val(seconds)),

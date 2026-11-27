@@ -561,10 +561,17 @@ function drawFrame() {
   ctx.fillRect(0, 0, width, height);
   const seconds = isSeeking ? Number(ui.progressRange.value) : getPlaybackTimeSeconds();
   if (!isSeeking && isPlaying) {
-    const duration = Number.isFinite(audio.duration) ? audio.duration : Number(ui.progressRange.max);
-    ui.progressRange.value = seconds;
-    updateTimeLabels(seconds, duration);
-    updateProgressFill(seconds, duration);
+    displayProgress(seconds);
+    if (seconds >= durationSeconds() && clockPosition !== null) {
+      if (ui.progressRange === songRange) {
+        AtlasStudio.showSongResult();
+        return;
+      }
+      setClock(durationSeconds(), false);
+      isPlaying = false;
+      setPlayPauseUi(false);
+      AtlasScene.stopSounds();
+    }
   }
   window.AtlasScene?.draw(ctx, width, height, seconds * 1000);
   if (isPlaying) {
@@ -980,6 +987,54 @@ function initStartupActionsUI() {
 // 向前对齐一小段。记录暂停时的位置，并在 play 事件中抵消这一次前跳。
 let resumePlaybackPosition = null;
 
+const songRange = ui.progressRange;
+const resultRange = document.getElementById('resultProgressRange');
+let chartEndSeconds = 0;
+// The result and any notes beyond the soundtrack run on a monotonic clock.
+let clockPosition = null, clockStartedAt = null;
+function setClock(seconds, running) {
+  clockPosition = seconds;
+  clockStartedAt = running && seconds !== null ? performance.now() : null;
+}
+function durationSeconds() {
+  return Number(ui.progressRange.max);
+}
+function displayProgress(seconds) {
+  ui.progressRange.value = seconds;
+  updateTimeLabels(seconds, durationSeconds());
+  updateProgressFill(seconds, durationSeconds());
+}
+function resetSceneTransport(result) {
+  cancelAnimationFrame(seekRafId);
+  seekRafId = null;
+  isSeeking = false;
+  clearResumePlaybackPosition();
+  audio.pause();
+  if (audio.currentTime) audio.currentTime = 0;
+  songRange.hidden = result;
+  resultRange.hidden = !result;
+  ui.progressRange = result ? resultRange : songRange;
+  ui.progressRange.disabled = !isStartupWorkspaceReady();
+  resultRange.max = AtlasScene.resultDuration / 1000;
+  songRange.value = resultRange.value = 0;
+  setClock(result ? 0 : null, isPlaying);
+  displayProgress(0);
+  if (isPlaying) playAudioAndBeatmap();
+}
+function seekPlayback(seconds) {
+  if (ui.progressRange === resultRange) {
+    setClock(seconds, isPlaying);
+    AtlasScene.seekResult(seconds * 1000);
+  } else if (Number.isFinite(audio.duration) && seconds >= audio.duration) {
+    audio.pause();
+    audio.currentTime = audio.duration;
+    setClock(seconds, isPlaying);
+  } else {
+    setClock(null, false);
+    audio.currentTime = seconds;
+  }
+}
+
 function rememberResumePlaybackPosition() {
   const position = audio.currentTime;
   resumePlaybackPosition = Number.isFinite(position) && position >= 0 ? position : null;
@@ -990,6 +1045,10 @@ function clearResumePlaybackPosition() {
 }
 
 function getPlaybackTimeSeconds() {
+  if (clockPosition !== null) {
+    const delta = clockStartedAt === null ? 0 : (performance.now() - clockStartedAt) / 1000;
+    return Math.min(durationSeconds(), clockPosition + delta);
+  }
   if (isPlaying && resumePlaybackPosition !== null) {
     return resumePlaybackPosition;
   }
@@ -1017,16 +1076,24 @@ function playAudioAndBeatmap() {
   animationId = null;
 
   // 状态立即更新为播放中，画面循环立即启动，确保拖拽后无论 Promise 状态如何均能立刻开始播放
+  if (!isPlaying && ui.progressRange === resultRange && getPlaybackTimeSeconds() >= durationSeconds()) {
+    seekPlayback(0);
+    displayProgress(0);
+  }
   isPlaying = true;
 
   setPlayPauseUi(true);
   animationId = requestAnimationFrame(drawFrame);
+  if (clockPosition !== null) {
+    if (clockStartedAt === null) clockStartedAt = performance.now();
+    return;
+  }
   try {
     const p = audio.play();
     if (p && typeof p.then === 'function') {
       p.catch(err => {
         console.warn('音频播放反馈:', err.name, err.message);
-        if (err.name === 'NotAllowedError') {
+        if (err.name === 'NotAllowedError' && clockPosition === null) {
           isPlaying = false;
           setPlayPauseUi(false);
           cancelAnimationFrame(animationId);
@@ -1044,8 +1111,11 @@ function pauseAudioAndBeatmap() {
   try {
     audio.pause();
   } catch (_) {}
-  rememberResumePlaybackPosition();
+  if (clockPosition !== null) setClock(getPlaybackTimeSeconds(), false);
+  else rememberResumePlaybackPosition();
+  window.AtlasScene?.stopSounds();
   isPlaying = false;
+  displayProgress(getPlaybackTimeSeconds());
   setPlayPauseUi(false);
   cancelAnimationFrame(animationId);
   animationId = null;
@@ -1084,6 +1154,7 @@ function startSeeking() {
   if (!currentBeatmap) return;
   if (!isStartupWorkspaceReady()) return;
   clearResumePlaybackPosition();
+  window.AtlasScene?.stopSounds();
   isSeeking = true;
 }
 
@@ -1098,49 +1169,31 @@ function stopSeeking() {
   if (!currentBeatmap) return;
 
   const targetTime = parseFloat(ui.progressRange.value);
-  try {
-    audio.currentTime = targetTime;
-  } catch (_) {}
+  seekPlayback(targetTime);
 
   // Atlas authors scrub a paused frame to edit positions directly on the canvas.
   if (!isPlaying) drawFrame();
   else playAudioAndBeatmap();
 }
 
-if (ui.progressRange) {
-  ui.progressRange.addEventListener('pointerdown', startSeeking);
-  ui.progressRange.addEventListener('mousedown', startSeeking);
-  ui.progressRange.addEventListener('touchstart', startSeeking, { passive: true });
-
-  ui.progressRange.addEventListener('input', () => {
-    if (!currentBeatmap) return;
-    clearResumePlaybackPosition();
-    isSeeking = true;
-    const targetTime = parseFloat(ui.progressRange.value);
-
-    const totalDuration =
-      audio.duration && isFinite(audio.duration) && audio.duration > 0
-        ? audio.duration
-        : parseFloat(ui.progressRange.max) || 0;
-    updateTimeLabels(targetTime, totalDuration);
-    updateProgressFill(targetTime, totalDuration);
-
-    // 使用 requestAnimationFrame 保证拖拽画面 60fps 实时流畅同步，避免密集设置 audio.currentTime 导致解码器卡顿
-    if (seekRafId) cancelAnimationFrame(seekRafId);
+for (const slider of [songRange, resultRange]) {
+  slider.addEventListener('pointerdown', startSeeking);
+  slider.addEventListener('input', () => {
+    if (!currentBeatmap || slider !== ui.progressRange) return;
+    if (!isSeeking) startSeeking();
+    const target = Number(slider.value);
+    displayProgress(target);
+    cancelAnimationFrame(seekRafId);
     seekRafId = requestAnimationFrame(() => {
-      try {
-        audio.currentTime = targetTime;
-      } catch (_) {}
+      seekPlayback(target);
       drawFrame();
       seekRafId = null;
     });
   });
-
-  ui.progressRange.addEventListener('change', stopSeeking);
-  window.addEventListener('pointerup', stopSeeking);
-  window.addEventListener('mouseup', stopSeeking);
-  window.addEventListener('touchend', stopSeeking);
+  slider.addEventListener('change', stopSeeking);
 }
+window.addEventListener('pointerup', stopSeeking);
+window.addEventListener('pointercancel', stopSeeking);
 
 // 歌曲与音效使用两套独立音量状态。歌曲只写入 audio，
 // 音效通道由 AtlasLiveAudio 管理，互不影响静音状态。
@@ -1243,25 +1296,17 @@ updateEffectsVolumeUi(effectVolume, effectMuted);
 
 // 音频元数据就绪与播放结束
 audio.onloadedmetadata = () => {
-  if (audio.duration && isFinite(audio.duration) && audio.duration > 0) {
-    if (ui.progressRange) ui.progressRange.max = audio.duration;
-    updateTimeLabels(audio.currentTime, audio.duration);
+  if (Number.isFinite(audio.duration) && audio.duration > 0) {
+    songRange.max = Math.max(audio.duration, chartEndSeconds);
+    if (ui.progressRange === songRange) displayProgress(getPlaybackTimeSeconds());
   }
 };
 
 audio.onended = () => {
-  clearResumePlaybackPosition();
-  isPlaying = false;
-  setPlayPauseUi(false);
-  audio.currentTime = 0;
-  if (ui.progressRange) ui.progressRange.value = 0;
-  const totalSec =
-    audio.duration && isFinite(audio.duration) && audio.duration > 0
-      ? audio.duration
-      : parseFloat(ui.progressRange.max) || 0;
-  updateTimeLabels(0, totalSec);
-  updateProgressFill(0, totalSec);
-  drawFrame();
+  if (!isPlaying || ui.progressRange !== songRange || !audio.ended || isSeeking || clockPosition !== null) return;
+  // A chart may have playable notes after its last audio sample.
+  if (audio.duration < chartEndSeconds) setClock(audio.duration, true);
+  else AtlasStudio.showSongResult();
 };
 // --- END ui/transport.js ---
 

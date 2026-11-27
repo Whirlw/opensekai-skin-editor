@@ -155,6 +155,7 @@ const AtlasNativeTimeline = (() => {
     if (!currentBeatmap?.atlasNotes || !chart?.file('manifest.json')) reason = '实机定帧需要完整 Atlas 曲包';
     else if (isPlaying || isSeeking || editing) reason = '暂停并完成编辑后显示实机定帧';
     else if (perfect === null) reason = '当前判定文字使用本地预览。实机打歌定帧支持 PERFECT 和 AUTO。';
+    else if (mode === 'result' && ms >= AtlasScene.resultDuration) reason = '结算演出已结束';
     else if (mode === 'result' && !AtlasNativePreview.animations[event]) reason = 'Unity 截图工具不支持此结算类型';
     if (reason) {
       if (target) clearImage();

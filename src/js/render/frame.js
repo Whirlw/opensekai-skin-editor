@@ -11,10 +11,17 @@ function drawFrame() {
   ctx.fillRect(0, 0, width, height);
   const seconds = isSeeking ? Number(ui.progressRange.value) : getPlaybackTimeSeconds();
   if (!isSeeking && isPlaying) {
-    const duration = Number.isFinite(audio.duration) ? audio.duration : Number(ui.progressRange.max);
-    ui.progressRange.value = seconds;
-    updateTimeLabels(seconds, duration);
-    updateProgressFill(seconds, duration);
+    displayProgress(seconds);
+    if (seconds >= durationSeconds() && clockPosition !== null) {
+      if (ui.progressRange === songRange) {
+        AtlasStudio.showSongResult();
+        return;
+      }
+      setClock(durationSeconds(), false);
+      isPlaying = false;
+      setPlayPauseUi(false);
+      AtlasScene.stopSounds();
+    }
   }
   window.AtlasScene?.draw(ctx, width, height, seconds * 1000);
   if (isPlaying) {

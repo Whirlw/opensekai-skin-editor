@@ -23,7 +23,7 @@ const AtlasSpriteRaster = (() => {
   }
   const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const sub = (a, b) => a.map((v, i) => v - b[i]);
-  function plane(layer, src, dst, bw, bh, stencil, writeMask) {
+  function plane(layer, src, dst, bw, bh, viewWidth, viewHeight, stencil, writeMask) {
     const img = src(layer);
     if (!img || img.complete === false) return;
     const { width: iw, height: ih, data } = texture(img);
@@ -31,7 +31,7 @@ const AtlasSpriteRaster = (() => {
     const [u, v, sw, sh] =
       layer.rect ||
       (layer.type === 'jacket' ? [(iw - side) / 2, (ih - side) / 2, side, side] : [0, 0, iw, ih]);
-    let [w, h] = layer.size || [(1080 * bw) / bh, 1080];
+    let [w, h] = layer.size || [viewWidth, viewHeight];
     if (layer.fit || !layer.size) {
       const fit = (layer.fit === 'contain' ? Math.min : Math.max)(w / sw, h / sh);
       w = sw * fit;
@@ -41,6 +41,7 @@ const AtlasSpriteRaster = (() => {
       [ax, ay] = layer.pivot || [0.5, 0.5],
       [sx, sy] = layer.scale || [1, 1];
     const [rx, ry, rz] = (layer.rotation || [0, 0, 0]).map(a => (a * Math.PI) / 180);
+    // Depth is authored in 1080-high reference units. The stage viewport sets the framing.
     const focal = 540 / Math.tan((21 * Math.PI) / 180);
     function corner(s, t) {
       const x = (s - ax) * w * sx * (layer.flipX ? -1 : 1),
@@ -49,8 +50,8 @@ const AtlasSpriteRaster = (() => {
         b = x * Math.sin(rz) + y * Math.cos(rz);
       const depth = 1 + ((layer.depth || 0) - a * Math.sin(ry) + b * Math.sin(rx) * Math.cos(ry)) / focal;
       return [
-        (bw / 2) * depth + ((px + a * Math.cos(ry) + b * Math.sin(rx) * Math.sin(ry)) * bh) / 1080,
-        (bh / 2) * depth - ((py + b * Math.cos(rx)) * bh) / 1080,
+        (bw / 2) * depth + ((px + a * Math.cos(ry) + b * Math.sin(rx) * Math.sin(ry)) * bw) / viewWidth,
+        (bh / 2) * depth - ((py + b * Math.cos(rx)) * bh) / viewHeight,
         depth
       ];
     }
@@ -111,7 +112,7 @@ const AtlasSpriteRaster = (() => {
       }
     }
   }
-  function renderBackground(ctx, width, height, layers, src) {
+  function renderBackground(ctx, width, height, viewWidth, viewHeight, layers, src) {
     // Default live quality in ScreenConfig, with the aspect correction in BaseLiveController.
     const bh = Math.max(1, Math.floor(Math.min(height, 1080, Math.max(560, height * 0.6))));
     const bw = Math.max(1, Math.round((bh * width) / height));
@@ -122,9 +123,9 @@ const AtlasSpriteRaster = (() => {
       if (layer.mask) {
         mask ??= new Uint8Array(bw * bh);
         mask.fill(0);
-        for (const m of [layer.mask].flat()) plane(m, src, dst, bw, bh, mask, true);
+        for (const m of [layer.mask].flat()) plane(m, src, dst, bw, bh, viewWidth, viewHeight, mask, true);
       }
-      plane(layer, src, dst, bw, bh, layer.mask ? mask : null, false);
+      plane(layer, src, dst, bw, bh, viewWidth, viewHeight, layer.mask ? mask : null, false);
     }
     const xs = new Int32Array(width),
       xf = new Uint16Array(width);

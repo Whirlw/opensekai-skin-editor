@@ -11,8 +11,7 @@ const AtlasScene = (() => {
     mode = 'live',
     autoJudgment = 'perfect',
     resultEvent = 'clear',
-    resultBackdropTime = null,
-    lastResultCueCycle = null,
+    resultCuePlayed = false,
     focused = '',
     audition = new Map(),
     slots = new Map(),
@@ -28,7 +27,7 @@ const AtlasScene = (() => {
     events = [],
     visibleSegments = [],
     endTimes = [],
-    autoResultStart = Infinity,
+    lastNoteEnd = 0,
     lastTime = null;
   const fxTemplates = new Map();
   let hitWindow = 750;
@@ -396,7 +395,7 @@ const AtlasScene = (() => {
       )
         ? background.layers
         : atlasJacketScene;
-      AtlasSpriteRaster.renderBackground(b, bw, bh, layers, layer =>
+      AtlasSpriteRaster.renderBackground(b, bw, bh, vw, vh, layers, layer =>
         layer.type === 'jacket' ? jacketReady && canvasBgImage : image(layer.file)
       );
     }
@@ -1038,26 +1037,29 @@ const AtlasScene = (() => {
     const voice = 'audio.' + (cleared ? event : 'finish') + 'Voice';
     if (slots.has(voice)) sound(voice);
   }
-  function resultPeriod(event) {
-    const sequence = slots.get('resultFx.' + event);
-    const duration = sequence?.kind === 'sequence'
-      ? Math.max(...sequence.layers.map(l => l.frames.reduce((a, f) => a + f.durationMs, 0)))
-      : atlasResultClips[event].duration * 1000;
-    return resultDelay + backdropFade + duration + 650;
-  }
-  function previewResult(c, now, event, period) {
-    const cycle = Math.floor(now / period);
-    const elapsed = now % period - resultDelay;
+  // BaseLiveController waits 4s after Result; SoloLiveController then fades for 2s.
+  const resultHold = 4000, finishFade = 2000;
+  const resultDuration = resultDelay + resultHold + finishFade;
+  function previewResult(c, now, event) {
+    const elapsed = now - resultDelay;
     if (elapsed < 0) {
-      lastResultCueCycle = null;
+      resultCuePlayed = false;
       return;
     }
-    if (isSeeking || audio.seeking) lastResultCueCycle = cycle;
-    else if (isPlaying && lastResultCueCycle !== cycle) {
+    if (isSeeking || now >= resultDuration) resultCuePlayed = true;
+    else if (isPlaying && !resultCuePlayed) {
       resultSound(event);
-      lastResultCueCycle = cycle;
+      resultCuePlayed = true;
     }
     result(c, elapsed, event);
+    if (elapsed > resultHold) {
+      const t = Math.min(1, (elapsed - resultHold) / finishFade);
+      c.save();
+      c.globalAlpha = 1 - (1 - t) ** 2;
+      c.fillStyle = '#000';
+      c.fillRect(view.left, view.top, view.right - view.left, view.bottom - view.top);
+      c.restore();
+    }
   }
   function result(c, t, event) {
     const stem = 'resultFx.' + event, clip = atlasResultClips[event];
@@ -1123,10 +1125,7 @@ const AtlasScene = (() => {
     let maxEnd = 0;
     endTimes = visibleSegments.map(n => (maxEnd = Math.max(maxEnd, n.end)));
     events = visibleSegments.filter(n => !n.hidden);
-    autoResultStart = events.length
-      ? events.reduce((end, note) => Math.max(end, note.end, note.start), 0) + resultDelay
-      : Infinity;
-    resultBackdropTime = null;
+    lastNoteEnd = events.reduce((end, note) => Math.max(end, note.end, note.start), 0);
   }
   function upper(notes, t) {
     let lo = 0,
@@ -1141,8 +1140,7 @@ const AtlasScene = (() => {
   function draw(c, width, height, now) {
     if (!project || !width || !height) return;
     syncChart();
-    const period = mode === 'result' ? resultPeriod(resultEvent) : Infinity;
-    AtlasNativeTimeline.observe(project, revision, now % period, mode, resultEvent, nativeFakePerfect(),
+    AtlasNativeTimeline.observe(project, revision, now, mode, resultEvent, nativeFakePerfect(),
       Boolean(draftTexture) || movingSlot);
     hits = [];
     const scale = Math.min(width / W, height / H),
@@ -1156,21 +1154,8 @@ const AtlasScene = (() => {
       backdrop(c, width, height);
       lanes(c);
       if (mode === 'result') {
-        // The transport still drives the result animation; its backdrop stays at scene entry.
-        resultBackdropTime ??= now;
-        hud(c, upper(events, resultBackdropTime), events.length, Infinity, resultBackdropTime);
-        previewResult(c, now, resultEvent, period);
-        return;
-      }
-      if (now >= autoResultStart) {
-        if (lastTime !== null && lastTime < autoResultStart) {
-          const playCue = isPlaying && !isSeeking && now - lastTime < 250;
-          stopSounds();
-          if (playCue) resultSound('allPerfect');
-        }
-        hud(c, events.length, events.length, Infinity, autoResultStart);
-        result(c, now - autoResultStart, 'allPerfect');
-        lastTime = isPlaying && !isSeeking ? now : null;
+        hud(c, events.length, events.length, Infinity, lastNoteEnd);
+        previewResult(c, now, resultEvent);
         return;
       }
       const sustaining = [];
@@ -1314,19 +1299,20 @@ const AtlasScene = (() => {
     preset,
     stopSounds,
     nativeFakePerfect,
+    resultDuration,
+    seekResult(ms) { resultCuePlayed = ms >= resultDelay; },
     setAutoJudgment(value) {
       if (focused.startsWith('judgment.')) focused = '';
       autoJudgment = value;
       requestDraw();
     },
     setMode(next, event = 'clear') {
-      if (next !== mode || event !== resultEvent) {
-        lastResultCueCycle = null;
-        stopSounds();
-        resultBackdropTime = null;
-      }
+      if (next === mode && event === resultEvent) return;
+      resultCuePlayed = false;
+      stopSounds();
       mode = next;
       resultEvent = event;
+      resetSceneTransport(next === 'result');
       requestDraw();
     },
     source: key => owners.get(key)

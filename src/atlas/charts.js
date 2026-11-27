@@ -196,8 +196,9 @@ const AtlasCharts = (() => {
   }
 
   async function install(notes, metadata, zip = null, music = '', jacket = '', timing = {}) {
-    const lengthMs = notes.reduce((end, n) => Math.max(end, n.start, n.end), 0) + 2400;
-    if (!Number.isFinite(lengthMs) || lengthMs <= 0) throw new Error('谱面时长无效');
+    const lastNoteMs = notes.reduce((end, n) => Math.max(end, n.start, n.end), 0);
+    const lengthMs = Math.max(1, lastNoteMs);
+    if (!Number.isFinite(lengthMs)) throw new Error('谱面时长无效');
     const data = {
       atlasNotes: notes,
       atlasScroll: timing.scroll,
@@ -252,10 +253,9 @@ const AtlasCharts = (() => {
     ui.diff.replaceChildren(new Option(metadata.version, '0'));
     updateStatsDisplay();
     renderDiffDropdownMenu();
-    ui.progressRange.max = lengthMs / 1000;
-    ui.progressRange.value = 0;
-    updateTimeLabels(0, lengthMs / 1000);
-    updateProgressFill(0, lengthMs / 1000);
+    chartEndSeconds = lastNoteMs / 1000;
+    songRange.max = lengthMs / 1000;
+    resetSceneTransport(ui.progressRange === resultRange);
     markStartupBeatmapReady(metadata.title);
   }
 
