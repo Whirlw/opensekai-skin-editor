@@ -135,7 +135,10 @@ const AtlasScene = (() => {
     requestDraw();
   }
   function setProject(next, url, reset = false) {
-    if (reset) audition.clear();
+    if (reset) {
+      audition.clear();
+      focused = '';
+    }
     if (next === project && !reset) return;
     project = next;
     getUrl = url;
@@ -960,6 +963,12 @@ const AtlasScene = (() => {
   function particleTile(img, rect, color) {
     return planeSource(img, { rect, color }, particleTints);
   }
+  const judgmentCaptions = new Set(['judgment.fast', 'judgment.late', 'judgment.flickMiss']);
+  function previewJudgment() {
+    if (judgmentCaptions.has(focused)) return 'judgment.great';
+    if (focused.startsWith('judgment.')) return focused;
+    return fakePerfect ? 'judgment.perfect' : 'judgment.auto';
+  }
   function hit(n, elapsed, eventIndex, activeLanes) {
     const seed = Math.imul(eventIndex + 1, 2246822519);
     const center = n.lane + n.width / 2;
@@ -969,7 +978,8 @@ const AtlasScene = (() => {
       queueEffect(prefix + (n.kind === 'trace' ? 'trace.aura' : 'tick.aura'), center, elapsed, seed);
       return;
     }
-    const grade = focused === 'judgment.great' ? 'great' : focused === 'judgment.good' ? 'good' : 'perfect';
+    const judgment = previewJudgment();
+    const grade = judgment === 'judgment.great' ? 'great' : judgment === 'judgment.good' ? 'good' : 'perfect';
     const base =
       n.kind === 'tap' ? (n.critical ? 'hitFx.critical' : 'hitFx.normal.' + grade) : prefix + n.kind;
     const laneKey =
@@ -1124,7 +1134,10 @@ const AtlasScene = (() => {
     if (!project || !width || !height) return;
     syncChart();
     const period = mode === 'result' ? resultPeriod(resultEvent) : Infinity;
-    AtlasNativeTimeline.observe(project, revision, now % period, mode, resultEvent, fakePerfect, Boolean(draftTexture) || movingSlot);
+    const autoKey = fakePerfect ? 'judgment.perfect' : 'judgment.auto';
+    const previewOnly = mode === 'live' && focused.startsWith('judgment.') && focused !== autoKey;
+    AtlasNativeTimeline.observe(project, revision, now % period, mode, resultEvent, fakePerfect,
+      Boolean(draftTexture) || movingSlot, previewOnly);
     hits = [];
     const scale = Math.min(width / W, height / H),
       ox = (width - W * scale) / 2,
@@ -1221,17 +1234,11 @@ const AtlasScene = (() => {
         effectQueue.length = 0;
       }
       if (last && elapsed <= 300) {
-        const key = focused.startsWith('judgment.')
-          ? focused
-          : fakePerfect
-            ? 'judgment.perfect'
-            : 'judgment.auto';
         const pop = 1 - (1 - Math.min(1, elapsed / 50)) ** 3;
-        c.save();
-        c.translate(mid, H / 2 + 1.17 * ppu);
-        c.scale(pop, pop);
-        sprite(c, key, 0, 0);
-        c.restore();
+        const anchorY = H / 2 + 1.17 * ppu;
+        // JudgmentView scales each renderer around its own pivot, after positioning it.
+        sprite(c, previewJudgment(), mid, anchorY, { factor: pop });
+        if (judgmentCaptions.has(focused)) sprite(c, focused, mid, anchorY, { factor: pop });
       }
       hud(c, count, events.length, elapsed, now);
       if (isPlaying && !isSeeking && lastTime !== null && now >= lastTime && now - lastTime < 250) {
@@ -1301,6 +1308,7 @@ const AtlasScene = (() => {
     preset,
     stopSounds,
     setFakePerfect(value) {
+      if (focused.startsWith('judgment.')) focused = '';
       fakePerfect = value;
       requestDraw();
     },

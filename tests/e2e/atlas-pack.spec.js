@@ -842,6 +842,63 @@ test('窗口和全屏只缩放所选的横屏比例，原版截图请求使用�
   await check(2400);
 });
 
+test('九个判定槽位各自继承原版尺寸，附加提示叠在主判定上并围绕独立轴心缩放', async ({ page }) => {
+  await page.goto('/');
+  const names = ['auto', 'miss', 'bad', 'good', 'great', 'perfect', 'fast', 'late', 'flickMiss'];
+  const sheet = await page.evaluate(() => {
+    const strip = document.createElement('canvas');
+    strip.width = 9;
+    strip.height = 1;
+    strip.getContext('2d').fillRect(0, 0, 9, 1);
+    return strip.toDataURL().split(',')[1];
+  });
+  const zip = new JSZip();
+  const slots = Object.fromEntries(names.map((name, x) => ['judgment.' + name,
+    { file: 'strip.png', rect: [x, 0, 1, 1] }]));
+  Object.assign(slots['judgment.late'], { pivot: [0, 1], position: [40, 100], offset: [-2, 16] });
+  zip.file('pack.json', JSON.stringify({ schemaVersion: 1, packId: 'test.judgments', version: '1',
+    groups: [{ id: 'letters', category: 'judgment', slots }] }));
+  zip.file('strip.png', sheet, { base64: true });
+  await page.setInputFiles('#zipInput', { name: 'judgments.zip', mimeType: 'application/zip',
+    buffer: await zip.generateAsync({ type: 'nodebuffer' }) });
+  await expect(page.locator('#packTitle')).toHaveText('test.judgments');
+  await page.waitForFunction(() => AtlasScene.image('strip.png')?.naturalWidth === 9);
+  await page.locator('#atlasMode').selectOption('result');
+  await settings(page);
+  const measure = elapsed => page.evaluate(ms => {
+    const stage = document.createElement('canvas');
+    const c = stage.getContext('2d'), paint = c.drawImage.bind(c), glyphs = [];
+    c.drawImage = (img, ...args) => {
+      if (img.naturalWidth === 9 && img.naturalHeight === 1) {
+        const [id, , , , x, y, w, h] = args;
+        const origin = c.getTransform().transformPoint({ x, y });
+        glyphs.push({ id, x: origin.x, y: origin.y, w, h });
+      }
+      paint(img, ...args);
+    };
+    AtlasScene.draw(c, 1920, 1080, currentBeatmap.atlasNotes.find(n => !n.hidden).start + ms);
+    return glyphs;
+  }, elapsed);
+  const sizes = [[201,82], [183,82], [161,81], [217,82], [238,81], [310,81],
+    [164,50], [164,50], [220.32,54]];
+  for (const [id, name] of names.entries()) {
+    await page.selectOption('#slotChoice', 'judgment.' + name);
+    await expect(page.locator('#atlasMode')).toHaveValue('live');
+    const draws = await measure(60);
+    expect(draws.map(g => g.id)).toEqual(id < 6 ? [id] : [4, id]);
+    const glyph = draws.at(-1);
+    expect([glyph.w, glyph.h]).toEqual(sizes[id]);
+    if (name === 'great') expect(glyph.x).toBeCloseTo(960 - 238 * 0.4957956);
+    if (name === 'fast') expect(glyph.y).toBeCloseTo(540 + 1.17 * 108 - 74.52 - 25);
+    if (name === 'late') {
+      const popping = (await measure(25)).at(-1);
+      expect(popping.x).toBeCloseTo(998);
+      expect(popping.y).toBeCloseTo(540 + 1.17 * 108 - 116);
+      expect(popping.w).toBeCloseTo(164 * 0.875);
+    }
+  }
+});
+
 test('AUTO 保留原图比例，FC 光晕使用预制体染色与加法混合', async ({ page }) => {
   await page.goto('/');
   await page.click('#startupUseDefaultSkinBtn');

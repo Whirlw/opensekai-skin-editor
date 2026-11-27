@@ -169,6 +169,9 @@
       if (Object.hasOwn(atlasResultClips, kind)) $('atlasResult').value = kind;
       $('atlasMode').value = 'result';
       $('atlasMode').dispatchEvent(new Event('change'));
+    } else if (key?.startsWith('judgment.') && $('atlasMode').value !== 'live') {
+      $('atlasMode').value = 'live';
+      $('atlasMode').dispatchEvent(new Event('change'));
     }
     AtlasScene.focus(key);
     assetPath = null;
