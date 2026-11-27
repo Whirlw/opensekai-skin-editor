@@ -722,6 +722,11 @@
       return;
     }
     const finish = $('atlasMode').value === 'result';
+    const fakePerfect = AtlasScene.nativeFakePerfect();
+    if (fakePerfect === null) {
+      status('实机打歌定帧支持 PERFECT 和 AUTO，请先在自动游玩判定中选择其中一项', true);
+      return;
+    }
     const animation = AtlasNativePreview.animations[$('atlasResult').value];
     if (finish && !animation) {
       status('这个原版截图工具支持 CLEAR、FULL COMBO、ALL PERFECT 和 LIVE FINISH 演出', true);
@@ -732,7 +737,7 @@
     const note = el('p', '多个时间用逗号分隔。任务包含当前资源包、曲包和原版截图请求。');
     showDialog('导出实机定帧任务', [seconds, note], () => {
       const shot = { kind: finish ? 'finish' : 'live', times: AtlasNativePreview.times(val(seconds)),
-        fakePerfect: $('atlasAutoJudgment').value === 'perfect' };
+        fakePerfect };
       if (finish) shot.finishAnimation = animation;
       const current = project, chart = currentChartZip, selections = AtlasScene.selection();
       run(async () => {

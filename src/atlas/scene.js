@@ -9,7 +9,7 @@ const AtlasScene = (() => {
   let project,
     getUrl,
     mode = 'live',
-    fakePerfect = true,
+    autoJudgment = 'perfect',
     resultEvent = 'clear',
     resultBackdropTime = null,
     lastResultCueCycle = null,
@@ -844,7 +844,7 @@ const AtlasScene = (() => {
       sprite(c, 'hud.life.pause', 0, 0);
     }
     c.restore();
-    if (!fakePerfect) {
+    if (autoJudgment === 'auto') {
       sprite(c, 'hud.auto.label', view.right, view.bottom);
       return;
     }
@@ -967,7 +967,14 @@ const AtlasScene = (() => {
   function previewJudgment() {
     if (judgmentCaptions.has(focused)) return 'judgment.great';
     if (focused.startsWith('judgment.')) return focused;
-    return fakePerfect ? 'judgment.perfect' : 'judgment.auto';
+    return 'judgment.' + autoJudgment;
+  }
+  // ScreenshotDriver exposes two autoplay modes. A different live glyph needs the local canvas.
+  function nativeFakePerfect() {
+    const perfect = autoJudgment !== 'auto';
+    if (mode === 'live' && (judgmentCaptions.has(focused) ||
+      previewJudgment() !== (perfect ? 'judgment.perfect' : 'judgment.auto'))) return null;
+    return perfect;
   }
   function hit(n, elapsed, eventIndex, activeLanes) {
     const seed = Math.imul(eventIndex + 1, 2246822519);
@@ -978,7 +985,8 @@ const AtlasScene = (() => {
       queueEffect(prefix + (n.kind === 'trace' ? 'trace.aura' : 'tick.aura'), center, elapsed, seed);
       return;
     }
-    const judgment = previewJudgment();
+    // Slot audition previews the matching effect. The autoplay text selector only changes glyphs.
+    const judgment = focused.startsWith('judgment.') ? previewJudgment() : '';
     const grade = judgment === 'judgment.great' ? 'great' : judgment === 'judgment.good' ? 'good' : 'perfect';
     const base =
       n.kind === 'tap' ? (n.critical ? 'hitFx.critical' : 'hitFx.normal.' + grade) : prefix + n.kind;
@@ -1134,10 +1142,8 @@ const AtlasScene = (() => {
     if (!project || !width || !height) return;
     syncChart();
     const period = mode === 'result' ? resultPeriod(resultEvent) : Infinity;
-    const autoKey = fakePerfect ? 'judgment.perfect' : 'judgment.auto';
-    const previewOnly = mode === 'live' && focused.startsWith('judgment.') && focused !== autoKey;
-    AtlasNativeTimeline.observe(project, revision, now % period, mode, resultEvent, fakePerfect,
-      Boolean(draftTexture) || movingSlot, previewOnly);
+    AtlasNativeTimeline.observe(project, revision, now % period, mode, resultEvent, nativeFakePerfect(),
+      Boolean(draftTexture) || movingSlot);
     hits = [];
     const scale = Math.min(width / W, height / H),
       ox = (width - W * scale) / 2,
@@ -1307,9 +1313,10 @@ const AtlasScene = (() => {
     selection,
     preset,
     stopSounds,
-    setFakePerfect(value) {
+    nativeFakePerfect,
+    setAutoJudgment(value) {
       if (focused.startsWith('judgment.')) focused = '';
-      fakePerfect = value;
+      autoJudgment = value;
       requestDraw();
     },
     setMode(next, event = 'clear') {

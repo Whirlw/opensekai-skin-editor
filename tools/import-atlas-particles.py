@@ -21,8 +21,13 @@ def curve(data):
         return lo if hi == lo else [lo, hi]
 
     def keys(name, gain):
-        points = [[k["time"], float(k["value"]) * gain, float(k["inSlope"]) * gain, float(k["outSlope"]) * gain]
-                  for k in data[name]["m_Curve"]]
+        points = []
+        for k in data[name]["m_Curve"]:
+            point = [k["time"], float(k["value"]) * gain, float(k["inSlope"]) * gain, float(k["outSlope"]) * gain]
+            mode = k.get("weightedMode", 0)
+            if mode:
+                point.extend([k["inWeight"] if mode & 1 else None, k["outWeight"] if mode & 2 else None])
+            points.append(point)
         if not points:
             return 0
         if all(k[1] == points[0][1] and k[2] == k[3] == 0 for k in points):

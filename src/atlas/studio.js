@@ -76,9 +76,9 @@ const AtlasStudio = (() => {
   const autoJudgment = document.createElement('select');
   autoJudgment.id = 'atlasAutoJudgment';
   autoJudgment.setAttribute('aria-label', '自动游玩判定');
-  autoJudgment.add(new Option('自动游玩 · PERFECT', 'perfect'));
-  autoJudgment.add(new Option('自动游玩 · AUTO', 'auto'));
-  autoJudgment.onchange = () => AtlasScene.setFakePerfect(autoJudgment.value === 'perfect');
+  for (const grade of ['perfect', 'auto', 'great', 'good', 'bad', 'miss'])
+    autoJudgment.add(new Option('自动游玩 · ' + grade.toUpperCase(), grade));
+  autoJudgment.onchange = () => AtlasScene.setAutoJudgment(autoJudgment.value);
   const aspect = document.createElement('select');
   aspect.id = 'atlasAspect';
   const aspectLabel = document.createElement('label');
@@ -87,6 +87,7 @@ const AtlasStudio = (() => {
   aspectLabel.textContent = '横屏比例';
   for (const numerator of [16, 18, 19.5, 20])
     aspect.add(new Option(numerator + ':9', String(numerator * 120)));
+  aspect.add(new Option('4:3', '1440'));
   aspect.onchange = () => {
     byId('stageViewport').style.setProperty('--stage-ratio', Number(aspect.value) / 1080);
     drawFrame();

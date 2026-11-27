@@ -49,6 +49,21 @@ const AtlasHitParticles = (() => {
       dt = b[0] - a[0],
       u = (t - a[0]) / dt;
     if (a[3] === null || b[2] === null) return a[1];
+    if (a[5] != null || b[4] != null) {
+      // Unity weights are handle lengths along the time axis. Invert Bezier time
+      // before sampling the value, using a third of the span for an unweighted handle.
+      const outWeight = a[5] ?? 1 / 3, inWeight = b[4] ?? 1 / 3;
+      let lo = 0, hi = 1;
+      for (let i = 0; i < 20; i++) {
+        const s = (lo + hi) / 2, q = 1 - s;
+        const time = 3 * q * q * s * outWeight + 3 * q * s * s * (1 - inWeight) + s ** 3;
+        if (time < u) lo = s;
+        else hi = s;
+      }
+      const s = (lo + hi) / 2, q = 1 - s;
+      return q ** 3 * a[1] + 3 * q * q * s * (a[1] + dt * outWeight * a[3])
+        + 3 * q * s * s * (b[1] - dt * inWeight * b[2]) + s ** 3 * b[1];
+    }
     return (
       (1 - u) * (1 - u) * ((1 + 2 * u) * a[1] + u * dt * a[3]) +
       u * u * ((3 - 2 * u) * b[1] + (u - 1) * dt * b[2])

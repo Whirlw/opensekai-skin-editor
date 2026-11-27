@@ -604,6 +604,38 @@ test('两套打击模板均在判定线上方发射独立粒子，回拖能还�
   }
 });
 
+test('普通和暴击 tap 的地面光晕按预制体的加权曲线增大', async ({ page }) => {
+  await page.goto('/');
+  const samples = await page.evaluate(() => {
+    const ctx = document.createElement('canvas').getContext('2d');
+    const original = AtlasEffectSurface.draw;
+    let width;
+    AtlasEffectSurface.draw = (_ctx, _src, _origin, right) => {
+      width = Math.hypot(...right);
+      return true;
+    };
+    try {
+      return atlasParticleSets.flatMap(set => ['normal.perfect', 'critical'].map(type => {
+        const glow = set['hitFx.' + type + '.particles'].find(e => e.name === 'glow_03');
+        function span(at) {
+          width = 0;
+          AtlasHitParticles.emit(ctx, glow, at, AtlasHitParticles.options(6), ctx.canvas,
+            (img, rect) => ({ img, rect }), 83);
+          return width;
+        }
+        // At the midpoint of this prefab's first Bezier segment the handles give
+        // about 56% of its final value. The steep unweighted tangent overshoots it.
+        const t0 = 0.09420395, t1 = 0.29348075;
+        const midTime = t0 + (t1 - t0) * (1 + 3 * (0.021352319 + 1 - 0.75916624)) / 8;
+        return span(0.01 + 0.35 * midTime) / span(0.01 + 0.35 * t1);
+      }));
+    } finally {
+      AtlasEffectSurface.draw = original;
+    }
+  });
+  for (const ratio of samples) expect(ratio).toBeCloseTo(0.563, 2);
+});
+
 test('持续特效跨谱面连接点保持发射时钟，滑键闪光使用谱面方向与宽度', async ({ page }) => {
   await page.goto('/');
   await page.click('#startupUseDefaultSkinBtn');
@@ -829,17 +861,17 @@ test('窗口和全屏只缩放所选的横屏比例，原版截图请求使用�
     expect([spec.width, spec.height]).toEqual([width, 1080]);
   }
   await check(1920);
-  for (const width of [2160, 2340, 2400]) {
+  for (const width of [2160, 2340, 2400, 1440]) {
     await aspect.selectOption(String(width));
     await check(width);
   }
   await page.setViewportSize({ width: 780, height: 950 });
-  await check(2400);
+  await check(1440);
   await page.locator('#fullscreenBtn').click();
   await expect.poll(() => page.evaluate(() => document.fullscreenElement?.id)).toBe('stageViewport');
-  await check(2400);
+  await check(1440);
   await page.evaluate(() => document.exitFullscreen());
-  await check(2400);
+  await check(1440);
 });
 
 test('九个判定槽位各自继承原版尺寸，附加提示叠在主判定上并围绕独立轴心缩放', async ({ page }) => {
@@ -896,6 +928,15 @@ test('九个判定槽位各自继承原版尺寸，附加提示叠在主判定�
       expect(popping.y).toBeCloseTo(540 + 1.17 * 108 - 116);
       expect(popping.w).toBeCloseTo(164 * 0.875);
     }
+  }
+  await page.click('#closeSkinEditorBtn');
+  const selector = page.getByLabel('自动游玩判定');
+  await expect(selector).toHaveValue('perfect');
+  for (const name of ['great', 'good', 'bad', 'miss', 'auto', 'perfect']) {
+    await selector.selectOption(name);
+    expect((await measure(60)).map(g => g.id)).toEqual([names.indexOf(name)]);
+    expect(await page.evaluate(() => AtlasScene.nativeFakePerfect()))
+      .toBe(name === 'perfect' ? true : name === 'auto' ? false : null);
   }
 });
 
@@ -1284,6 +1325,12 @@ test('实机定帧任务传递当前预设、编辑后的素材和原始曲包',
   await area.fill(JSON.stringify(slot));
   await apply(page);
   await page.click('#closeSkinEditorBtn');
+  await page.getByLabel('横屏比例').selectOption('1440');
+  await page.getByLabel('自动游玩判定').selectOption('miss');
+  await page.click('#fileMenuBtn');
+  await page.getByRole('button', { name: '导出实机定帧任务' }).click();
+  await expect(page.locator('#status')).toContainText('支持 PERFECT 和 AUTO');
+  await page.getByLabel('自动游玩判定').selectOption('perfect');
   await page.click('#fileMenuBtn');
   await page.getByRole('button', { name: '导出实机定帧任务' }).click();
   await page.getByLabel('音乐时间（秒）').fill('9.150, 8.950, 9.050');
@@ -1291,6 +1338,7 @@ test('实机定帧任务传递当前预设、编辑后的素材和原始曲包',
   await apply(page);
   const zip = await JSZip.loadAsync(await fs.readFile(await (await pending).path()));
   const request = JSON.parse(await zip.file('request.json').async('string'));
+  expect([request.width, request.height]).toEqual([1440, 1080]);
   expect(request.shots[0]).toMatchObject({ times: [8.95, 9.05, 9.15], fakePerfect: true, kind: 'live', package: 'song' });
   expect(request.editorPreview.categories.audio.groups[0]).toBe('holds');
   expect(request.editorPreview.noteSpeed).toBe(6);
