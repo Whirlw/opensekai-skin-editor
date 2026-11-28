@@ -801,6 +801,48 @@ test('隐藏长按段延续光束，图集 UV、宽滑键和重播随机遵循�
   expect(measured.seeds[3]).not.toBe(measured.seeds[0]);
 });
 
+test('长按星点按原版速度衰减，预热光束及时出现，滑键按等分圆弧发射', async ({ page }) => {
+  await page.goto('/');
+  const sample = await page.evaluate(() => {
+    const ctx = document.createElement('canvas').getContext('2d');
+    const draw = AtlasEffectSurface.draw, profiles = atlasParticleSets[0];
+    const opts = AtlasHitParticles.options(6);
+    const cos = Math.cos(27.1 * Math.PI / 180), sin = Math.sin(27.1 * Math.PI / 180);
+    let points;
+    try {
+      AtlasEffectSurface.draw = (_ctx, _texture, origin, dx, dy) => {
+        const [x, y, z] = origin.map((v, i) => v + (dx[i] + dy[i]) / 2);
+        points.push([x, y * cos - z * sin + 5.32, y * sin + z * cos - 5.86]);
+        return true;
+      };
+      function centers(layer, age) {
+        points = [];
+        AtlasHitParticles.emit(ctx, layer, age, opts, ctx.canvas, () => ({}), 123);
+        return points;
+      }
+      const spark = { ...profiles['hitFx.long.aura'].find(p => p.name === 'Particle'), fade: null };
+      const heights = [0, 1, 2, 3].map(frame => centers(spark, frame / 60)[0][1]);
+      const speeds = heights.slice(1).map((v, i) => (v - heights[i]) * 60);
+      const beam = profiles['hitFx.long.hold.aura'].find(p => p.name === 'aura');
+      const active = centers(beam, 0.125).length;
+      const water = profiles['hitFx.critical.flick.flash'].find(p => p.name === 'Water_Particle_02');
+      const positions = centers({ ...water, fade: null }, water.delay + water.bursts[0][0]);
+      const orbit = {
+        ...spark, pose: [], shape: { ...spark.shape, pos: [1, 0, 0], scale: [0, 0, 0] },
+        speed: 0, velocity: [0, 1, 0], force: null, clamp: null, orbital: [0, 1, 0], speedModifier: 1.75
+      };
+      const orbitPoint = centers(orbit, 1 / 60)[0];
+      return { active, speeds, orbitPoint, angles: positions.map(([x, , z]) => Math.atan2(-z, x) * 180 / Math.PI) };
+    } finally { AtlasEffectSurface.draw = draw; }
+  });
+  // Unity GetParticles, sampled at 60 Hz on the long aura and critical flick flash prefabs.
+  for (const [i, v] of [5.1841, 3.9017, 2.9966].entries()) expect(sample.speeds[i]).toBeCloseTo(v, 2);
+  for (const [i, v] of [0.999575, 0.029167, -0.029163].entries()) expect(sample.orbitPoint[i]).toBeCloseTo(v, 5);
+  expect(sample.active).toBeGreaterThan(0);
+  expect(sample.angles).toHaveLength(15);
+  for (const [i, angle] of sample.angles.entries()) expect((angle - i * 24 + 540) % 360 - 180).toBeCloseTo(0, 3);
+});
+
 test('相邻半透明特效贯穿斜面和近裁剪面时连续采样当前图块', async ({ page }) => {
   await page.goto('/');
   const metrics = await page.evaluate(() => {

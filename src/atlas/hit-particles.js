@@ -90,14 +90,18 @@ const AtlasHitParticles = (() => {
     }
     return v;
   }
-  function spawn(shape, roll, beam) {
+  function spawn(shape, roll, beam, burstPhase) {
     let p = zero,
       dir = forward;
     if (!shape) return [p, dir];
-    const angle = roll() * shape.arc * rad,
+    const randomAngle = roll();
+    const angle = (shape.burstSpread ? burstPhase : randomAngle) * shape.arc * rad,
       cx = Math.cos(angle),
       sy = Math.sin(angle);
-    const radius = shape.radius * Math.sqrt(mix((1 - shape.thickness) ** 2, 1, roll()));
+    const volume = shape.type === 0 || shape.type === 2;
+    const power = volume ? 3 : 2;
+    const radial = mix((1 - shape.thickness) ** power, 1, roll()) ** (1 / power);
+    const radius = shape.radius * radial;
     const cone = shape.angle * rad;
     switch (shape.type) {
       case 5: // Box
@@ -113,30 +117,39 @@ const AtlasHitParticles = (() => {
         break;
       }
       case 4: // Cone
-        dir = [cx * Math.sin(cone), sy * Math.sin(cone), Math.cos(cone)];
+        {
+          const slope = radial * Math.tan(cone), norm = Math.hypot(1, slope);
+          dir = [cx * slope / norm, sy * slope / norm, 1 / norm];
+        }
         p = [cx * radius, sy * radius, 0];
         break;
       default: // Circle
         p = [cx * radius, sy * radius, 0];
         dir = [cx, sy, 0];
     }
+    if (shape.randomDirection) {
+      const phi = roll() * 2 * Math.PI, z = roll() * 2 - 1, r = Math.sqrt(1 - z * z);
+      const scattered = [r * Math.cos(phi), r * Math.sin(phi), z];
+      dir = dir.map((v, i) => mix(v, scattered[i], shape.randomDirection));
+      dir = mul(dir, 1 / (Math.hypot(...dir) || 1));
+    }
     const [rx, ry, rz] = shape.rotation.map(v => v * rad);
     const offset = beam ? [shape.pos[0], 0, shape.pos[2]] : shape.pos;
     return [add(offset, euler(times(p, shape.scale), rx, ry, rz)), euler(dir, rx, ry, rz)];
   }
   const histories = new WeakMap();
-  function trajectory(e, seed, beam, birthPhase) {
+  function trajectory(e, seed, beam, birthPhase, burstPhase) {
     let cache = histories.get(e);
     if (!cache) {
       cache = new Map();
       histories.set(e, cache);
     }
-    const key = seed + '/' + beam;
+    const key = seed + '/' + beam + '/' + birthPhase + '/' + burstPhase;
     if (cache.has(key)) return cache.get(key);
     const roll = random(seed),
       pick = roll(),
       life = curve(e.life, birthPhase, pick);
-    const [p, dir] = spawn(e.shape, roll, beam);
+    const [p, dir] = spawn(e.shape, roll, beam, burstPhase);
     const velocity = pose(e, mul(dir, curve(e.speed, birthPhase, roll())));
     const colorMix = roll(),
       startColor = e.randomGradient
@@ -151,8 +164,10 @@ const AtlasHitParticles = (() => {
       startColor,
       position: [pose(e, p, true)],
       velocity,
+      rotation: e.angular && typeof e.angular !== 'number' ? [0] : null,
       picks: [roll(), roll(), roll()]
     };
+    if (e.orbital) track.orbitCenter = pose(e, zero, true);
     if (cache.size >= 256) cache.delete(cache.keys().next().value);
     cache.set(key, track);
     return track;
@@ -169,19 +184,39 @@ const AtlasHitParticles = (() => {
       idx = Math.floor(age * hz),
       pts = track.position;
     while (pts.length <= idx + 1) {
-      const t = (pts.length - 0.5) / (hz * track.life),
-        drift = field(e, track, 'velocity', t, beam);
-      let v = add(track.velocity, mul(field(e, track, 'force', t, beam), 1 / hz));
+      const t = (pts.length - 0.5) / (hz * track.life);
+      const dt = curve(e.speedModifier ?? 1, t, track.pick) / hz;
+      let drift = field(e, track, 'velocity', t, beam);
+      if (e.orbital && dt > 0) {
+        // Orbital velocity rotates the offset about the emitter, in radians per second.
+        let omega = e.orbital.map((k, i) => curve(k, t, track.picks[i]));
+        if (!e.velocityWorld) for (const [, q] of e.pose) omega = rotate(omega, q);
+        const speed = Math.hypot(...omega);
+        if (speed > 0) {
+          const half = speed * dt * 0.5;
+          const q = [...mul(omega, Math.sin(half) / speed), Math.cos(half)];
+          const offset = add(pts.at(-1), mul(track.orbitCenter, -1));
+          drift = add(drift, mul(add(rotate(offset, q), mul(offset, -1)), 1 / dt));
+        }
+      }
+      let v = add(add(track.velocity, drift), mul(field(e, track, 'force', t, beam), 1 / hz));
       if (e.clamp) {
         const speed = Math.hypot(...v),
           max = curve(e.clamp[0], t, track.pick);
-        if (speed > max && speed > 0) v = mul(v, mix(speed, max, e.clamp[1]) / speed);
+        if (speed > max && speed > 0) {
+          // Shuriken applies dampen to total velocity, at a 30 Hz reference step.
+          const excess = (speed - max) * (1 - e.clamp[1]) ** (30 / hz);
+          v = mul(v, (max + excess) / speed);
+        }
       }
-      track.velocity = v;
-      pts.push(add(pts.at(-1), mul(add(v, drift), 1 / hz)));
+      track.velocity = add(v, mul(drift, -1));
+      pts.push(add(pts.at(-1), mul(v, dt)));
+      if (track.rotation) track.rotation.push(track.rotation.at(-1) + curve(e.angular, t, track.pick) / hz);
     }
     const step = add(pts[idx + 1], mul(pts[idx], -1));
-    return [add(pts[idx], mul(step, age * hz - idx)), mul(step, hz)];
+    const fraction = age * hz - idx;
+    const spin = track.rotation ? mix(track.rotation[idx], track.rotation[idx + 1], fraction) : age * (e.angular || 0);
+    return [add(pts[idx], mul(step, fraction)), mul(step, hz), spin];
   }
   const near = 0.3;
   const edge = ([x, y, z]) => [x, y * cos + z * sin, z * cos - y * sin];
@@ -422,7 +457,7 @@ const AtlasHitParticles = (() => {
       beam = opts.alignBeam && ['aura', 'aura_add'].includes(e.name);
     const alpha = track.startColor[3] * (e.fade ? colorAt(e.fade.alpha, t, 1) : 1);
     if (alpha <= 0.002) return;
-    const [p, velocity] = sample(e, track, age, beam);
+    const [p, velocity, rotation] = sample(e, track, age, beam);
     const [nx, ny, start, animation, cycles] = e.sheet || [1, 1, 0, 0, 1];
     const frame = Math.floor(
       (curve(start, phase, track.framePick) + curve(animation, t, track.framePick) * cycles) * nx * ny + 1e-6
@@ -442,7 +477,7 @@ const AtlasHitParticles = (() => {
     const height = curve(e.height ?? e.size, phase, track.sizePick) * curve(e.growY ?? e.grow ?? 1, t, pick);
     let xAxis = right,
       yAxis = up;
-    const spin = curve(e.spin, phase, track.spinPick) + age * curve(e.angular ?? 0, t, pick);
+    const spin = curve(e.spin, phase, track.spinPick) + rotation;
     if (e.mode === 2 || e.mode === 4) yAxis = forward;
     else if (!e.local) yAxis = [0, cos, sin];
     const tiltX = curve(e.tilt?.[0] ?? 0, phase, pick),
@@ -492,9 +527,11 @@ const AtlasHitParticles = (() => {
     );
   }
   function emit(c, e, time, opts, img, tile, seed) {
-    const roll = random(seed),
-      elapsed = time - curve(e.delay, 0, roll());
-    if (elapsed < 0) return;
+    const roll = random(seed);
+    const sinceStart = time - curve(e.delay, 0, roll());
+    if (sinceStart < 0) return;
+    // A prewarmed looping system already contains a full cycle at Play().
+    const elapsed = sinceStart + (e.prewarm ? e.duration : 0);
     const limit = Math.max(curve(e.life, 0, 0), curve(e.life, 0, 1));
     const last = e.loop ? Math.floor(elapsed / e.duration) : 0;
     const first = e.loop ? Math.max(0, Math.floor((elapsed - limit) / e.duration)) : 0;
@@ -502,7 +539,7 @@ const AtlasHitParticles = (() => {
     for (let cycle = first; cycle <= last; cycle++) {
       const now = elapsed - cycle * e.duration;
       let serial = 0;
-      function birth(at, id) {
+      function birth(at, id, burstPhase = 0) {
         const age = now - at;
         if (age < 0 || age > limit) return;
         const phase = at / e.duration;
@@ -510,13 +547,14 @@ const AtlasHitParticles = (() => {
           e,
           (seed + Math.imul(cycle + 1, 2654435761) + Math.imul(id + 1, 2246822519)) >>> 0,
           beam,
-          phase
+          phase,
+          burstPhase
         );
         paint(c, e, track, age, phase, opts, img, tile);
       }
       for (const [at, count] of e.bursts) {
         const n = Math.min(e.limit, Math.round(curve(count, at / e.duration, roll())));
-        for (let i = 0; i < n; i++) birth(at, serial++);
+        for (let i = 0; i < n; i++) birth(at, serial++, i / n);
       }
       const rate = curve(e.rate, 0, roll());
       if (rate > 0) {

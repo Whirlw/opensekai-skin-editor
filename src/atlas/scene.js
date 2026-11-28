@@ -1020,8 +1020,15 @@ const AtlasScene = (() => {
     }
     return burst.seed;
   }
+  const effectFps = 60;
+  function effectAge(start, now) {
+    // Unity starts a burst on the first simulation frame that judges the note.
+    // Keep the same 60 Hz birth time when scrubbing between reference frames.
+    const frame = Math.ceil(start * effectFps / 1000 - 1e-9);
+    return Math.max(0, now - frame * 1000 / effectFps);
+  }
   function hit(n, now, activeLanes) {
-    const elapsed = now - n.start;
+    const elapsed = effectAge(n.start, now);
     const seed = burstSeed(n, now);
     const center = n.lane + n.width / 2;
     const prefix = 'hitFx.' + (n.critical ? 'critical.' : '');
@@ -1278,7 +1285,7 @@ const AtlasScene = (() => {
       const elapsed = last ? now - last.start : Infinity;
       effectQueue.length = 0;
       const activeLanes = new Map();
-      for (let i = count - 1; i >= 0 && now - events[i].start < hitWindow; i--)
+      for (let i = count - 1; i >= 0 && now - events[i].start < hitWindow + 1000 / effectFps; i--)
         hit(events[i], now, activeLanes);
       for (const n of sustaining) {
         const owner = n.hold || n;
@@ -1299,8 +1306,9 @@ const AtlasScene = (() => {
             (segment.endLane - segment.lane + (segment.endWidth - segment.width) / 2) * u
           );
         }
-        queueEffect(base + 'aura', center, now - start, seed, { width, birthLane });
-        queueEffect(base + 'particles', center, now - start, seed, { birthLane });
+        const elapsed = effectAge(start, now);
+        queueEffect(base + 'aura', center, elapsed, seed, { width, birthLane });
+        queueEffect(base + 'particles', center, elapsed, seed, { birthLane });
         if (owner.category === 1 || owner.category == null)
           head(c, { ...n, category: owner.category, critical: owner.critical, kind: owner.kind, lane, width, start: now }, now, span);
       }
