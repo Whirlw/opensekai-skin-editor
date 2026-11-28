@@ -36,7 +36,7 @@ function resetSceneTransport(result) {
   ui.progressRange.disabled = !isStartupWorkspaceReady();
   resultRange.max = AtlasScene.resultDuration / 1000;
   songRange.value = resultRange.value = 0;
-  setClock(result ? 0 : null, isPlaying);
+  setClock(result || !audioBlobUrl ? 0 : null, isPlaying);
   displayProgress(0);
   if (isPlaying) playAudioAndBeatmap();
 }
@@ -44,6 +44,8 @@ function seekPlayback(seconds) {
   if (ui.progressRange === resultRange) {
     setClock(seconds, isPlaying);
     AtlasScene.seekResult(seconds * 1000);
+  } else if (!audioBlobUrl) {
+    setClock(seconds, isPlaying);
   } else if (Number.isFinite(audio.duration) && seconds >= audio.duration) {
     audio.pause();
     audio.currentTime = audio.duration;

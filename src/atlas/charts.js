@@ -82,8 +82,8 @@ const AtlasCharts = (() => {
                 ? 'long'
                 : 'tap',
         hidden: !!n.isSkip || !!n.isDecoration || [5, 7, 9, 10, 11, 13, 14].includes(category),
-        critical: n.type === 1,
-        direction: n.direction || 0
+        critical: Number(n.type) === 1,
+        direction: Number(n.direction) || 0
       };
     });
     // A connected hold uses one particle clock as its center moves through score segments.
@@ -154,35 +154,98 @@ const AtlasCharts = (() => {
       const point = at(grid, 'index', index);
       return lo + point.count + (index - point.index + 1) * point.rate;
     }
-    const rates = speedEvents.map(e => Math.abs(e.rate)).filter(Boolean);
-    const minSpeed =
-      notes.reduce((v, n) => Math.min(v, Math.abs(n.speedRatio) || 1), 1) *
-      rates.reduce((a, b) => Math.min(a, b), 1);
+    // Only the connected approach to a hit is visible across scroll reversals
+    // (NoteSpeedRatio.FindApproachStart). Use the same tick-weighted distance as
+    // scroll(), walking changes in either direction for heads and hold bodies.
+    const sections = [];
+    for (let i = 0; i < speedEvents.length; i++) {
+      const e = speedEvents[i];
+      if (speedEvents[i + 1]?.tick === e.tick || e.rate === (sections.at(-1)?.rate ?? 1)) continue;
+      sections.push({ ...e, ms: time(e.tick) });
+    }
+    function displayLead(ms, span, ratio, backward) {
+      if (ratio === 0) return 0;
+      const window = span / Math.abs(ratio);
+      const direction = backward ? -1 : 1;
+      let i = upperSection(ms, backward);
+      let minRate = Infinity, prevRate = 0, prevDistance = 0, prevElapsed = 0;
+      let originTick, originDistance;
+      for (;;) {
+        const rate = sections[i]?.rate ?? 1;
+        minRate = prevRate * rate < 0 ? 0 : Math.min(minRate, Math.abs(rate));
+        const boundary = sections[backward ? i : i + 1];
+        const elapsed = boundary ? Math.abs(ms - boundary.ms) : Infinity;
+        // The average of same-sign rates cannot be slower than their minimum.
+        if (minRate > 0 && window / minRate <= elapsed) return window / minRate;
+        if (!boundary) {
+          if (!rate) return Infinity;
+          // Beyond the final change, signed distance is linear in ticks. A
+          // reversal ends the approach at its zero crossing. Otherwise once
+          // the old distance contributes less than half the new one, twice
+          // the constant-speed window is a safe bound, including BPM changes.
+          const prevTick = tickAt(ms + direction * prevElapsed);
+          const crossing = -prevDistance / rate;
+          if (prevDistance && direction * crossing > 0)
+            return Math.abs(time(prevTick + crossing) - ms);
+          const bias = prevDistance - rate * (prevTick - originTick);
+          const tickBound = originTick + direction * 2 * Math.abs(bias / rate);
+          return Math.max(prevElapsed, Math.abs(time(tickBound) - ms), 2 * window / Math.abs(rate));
+        }
+        if (originTick === undefined) {
+          originTick = tickAt(ms);
+          originDistance = distance(originTick);
+        }
+        const signedDistance = boundary.distance - originDistance;
+        if (prevDistance * signedDistance <= 0 && prevDistance !== 0)
+          return prevElapsed + (elapsed - prevElapsed) * prevDistance / (prevDistance - signedDistance);
+        const ticks = Math.abs(boundary.tick - originTick);
+        if (ticks > 0 && Math.abs(signedDistance) * elapsed >= window * ticks) return elapsed;
+        prevRate = rate;
+        prevDistance = signedDistance;
+        prevElapsed = elapsed;
+        i += direction;
+      }
+    }
+    // A head at a change approaches in the preceding section. A body projected
+    // forward from the same instant uses the new section.
+    function upperSection(ms, backward) {
+      let lo = 0, hi = sections.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (backward ? sections[mid].ms < ms : sections[mid].ms <= ms) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo - 1;
+    }
     return {
       gridCount,
       gridTotal: count + extraJudgments.length,
       notes: notes.sort((a, b) => a.start - b.start),
       scroll,
-      lookahead: Math.max(1, 1 / minSpeed)
+      displayLead
     };
   }
 
   function demo() {
     const notes = [];
+    // Exercise the prefab's width slots and all six flick directions in the starter preview.
+    let flick = 0;
     for (let i = 0; i < 64; i++) {
-      const lane = [1, 7, 4, 8, 2, 6, 0, 5][i % 8],
-        start = 380 + i * 400;
       const kind = ['tap', 'tap', 'long', 'flick', 'trace', 'tap', 'flick', 'tap'][i % 8];
+      const width = kind === 'flick' ? [4, 3, 6, 1, 5, 2][flick % 6] : 3;
+      const direction = kind === 'flick' ? flick++ % 6 : 0;
+      const lane = Math.min(12 - width, [1, 7, 4, 8, 2, 6, 0, 5][i % 8]);
+      const start = 380 + i * 400;
       notes.push({
         lane,
-        width: 3,
+        width,
         endLane: kind === 'long' ? lane - 2 : lane,
-        endWidth: 3,
+        endWidth: width,
         start,
         end: start + (kind === 'long' ? 640 : 0),
         kind,
         critical: i % 7 === 1,
-        direction: i % 8 === 6 ? 1 : 0
+        direction
       });
     }
     return install(
@@ -204,7 +267,7 @@ const AtlasCharts = (() => {
       atlasScroll: timing.scroll,
       atlasGridCount: timing.gridCount,
       atlasGridTotal: timing.gridTotal || 0,
-      atlasLookahead: timing.lookahead,
+      atlasDisplayLead: timing.displayLead,
       metadata
     };
     const info = {
@@ -218,7 +281,7 @@ const AtlasCharts = (() => {
     };
     const audioPath = findZipEntry(zip, music);
     const coverPath = findZipEntry(zip, jacket);
-    const soundtrack = audioPath ? await zip.file(audioPath).async('blob') : clock(lengthMs);
+    const soundtrack = audioPath ? await zip.file(audioPath).async('blob') : null;
     let cover = null;
     if (coverPath || info.atlasDemo) {
       cover = new Image();
@@ -242,8 +305,12 @@ const AtlasCharts = (() => {
     if (seekRafId) cancelAnimationFrame(seekRafId);
     seekRafId = null;
     if (audioBlobUrl) URL.revokeObjectURL(audioBlobUrl);
-    audioBlobUrl = URL.createObjectURL(soundtrack);
-    audio.src = audioBlobUrl;
+    audioBlobUrl = soundtrack ? URL.createObjectURL(soundtrack) : null;
+    if (soundtrack) audio.src = audioBlobUrl;
+    else {
+      audio.removeAttribute('src');
+      audio.load();
+    }
     currentChartZip = zip;
     currentBeatmap = data;
     beatmaps = [info];
@@ -258,27 +325,6 @@ const AtlasCharts = (() => {
     markStartupBeatmapReady(metadata.title);
   }
 
-  // Use a small 8-bit PCM track as the native transport clock for audio-less charts.
-  function clock(ms) {
-    const count = Math.ceil((ms / 1000) * 8000);
-    if (count > 8000 * 60 * 120) throw new Error('无伴奏预览最长支持两小时');
-    const header = new ArrayBuffer(44),
-      v = new DataView(header);
-    v.setUint32(0, 0x52494646);
-    v.setUint32(4, 36 + count, true);
-    v.setUint32(8, 0x57415645);
-    v.setUint32(12, 0x666d7420);
-    v.setUint32(16, 16, true);
-    v.setUint16(20, 1, true);
-    v.setUint16(22, 1, true);
-    v.setUint32(24, 8000, true);
-    v.setUint32(28, 8000, true);
-    v.setUint16(32, 1, true);
-    v.setUint16(34, 8, true);
-    v.setUint32(36, 0x64617461);
-    v.setUint32(40, count, true);
-    return new Blob([header, new Uint8Array(count).fill(128)], { type: 'audio/wav' });
-  }
   function findZipEntry(zip, targetPath) {
     if (!zip || !targetPath) return null;
     let clean = targetPath

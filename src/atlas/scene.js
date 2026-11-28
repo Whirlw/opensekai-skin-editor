@@ -25,8 +25,10 @@ const AtlasScene = (() => {
     redraw = 0;
   let chart,
     events = [],
-    visibleSegments = [],
-    endTimes = [],
+    visuals = [],
+    enters, earliest, latest,
+    indexedSpan = 0,
+    visible = [],
     lastNoteEnd = 0,
     lastTime = null;
   const fxTemplates = new Map();
@@ -104,7 +106,9 @@ const AtlasScene = (() => {
       }
       const bound = slots.get(key);
       if (!bound) slots.set(key, value);
-      else if (!key.startsWith('notes.') && bound.kind !== 'sequence') {
+      else if (key.startsWith('notes.') && value.pivot && !bound.pivot) {
+        slots.set(key, { ...bound, pivot: value.pivot });
+      } else if (!key.startsWith('notes.') && bound.kind !== 'sequence') {
         // MaterialGlyph inherits the reference pose, pivot and displayed size even when the PNG is larger.
         slots.set(key, {
           position: value.position,
@@ -146,14 +150,16 @@ const AtlasScene = (() => {
     for (const key of images.keys()) if (!blobs.has(key)) images.delete(key);
     resolve();
   }
+  const pendingBackground = new Set();
+  function imageReady(key) {
+    if (pendingBackground.delete(key)) bgCache = null;
+    requestDraw();
+  }
   function image(path) {
     if (path?.startsWith('builtin:')) {
       if (!builtinImages.has(path)) {
         const img = new Image();
-        img.onload = () => {
-          bgCache = null;
-          requestDraw();
-        };
+        img.onload = () => imageReady(path);
         AtlasImages.attach(img, path.slice(8));
         builtinImages.set(path, img);
       }
@@ -165,10 +171,7 @@ const AtlasScene = (() => {
     if (draftTexture?.blob === a.blob) return draftTexture.frame;
     if (!images.has(a.blob)) {
       const img = new Image();
-      img.onload = () => {
-        bgCache = null;
-        requestDraw();
-      };
+      img.onload = () => imageReady(a.blob);
       img.src = getUrl(a);
       images.set(a.blob, img);
     }
@@ -267,8 +270,8 @@ const AtlasScene = (() => {
     const p = v?.position || options.position || [0, 0],
       offset = v?.offset || [0, 0],
       pivot = v?.pivot || [0.5, 0.5];
-    const left = x + (p[0] + offset[0]) * unit - pivot[0] * w,
-      top = y - (p[1] + offset[1]) * (options.unitY ?? unit) - (1 - pivot[1]) * h;
+    const left = x + (options.positionMatrix ? 0 : p[0] + offset[0]) * unit - pivot[0] * w,
+      top = y - (options.positionMatrix ? 0 : p[1] + offset[1]) * (options.unitY ?? unit) - (1 - pivot[1]) * h;
     c.save();
     c.globalAlpha *= v?.opacity ?? 1;
     // Built-in Simple sprites keep the tight mesh baked into the Unity Sprite asset.
@@ -287,10 +290,10 @@ const AtlasScene = (() => {
       paintSprite(c, tinted.img, tinted.rect, left, top, w, h, v);
     } else paintSprite(c, img, rect, left, top, w, h, v);
     c.restore();
-    recordHit(c, key, left, top, w, h, p, unit, options.unitY);
+    recordHit(c, key, left, top, w, h, p, unit, options.unitY, options.positionMatrix);
     return true;
   }
-  function recordHit(c, key, left, top, w, h, p, unit, unitY = unit) {
+  function recordHit(c, key, left, top, w, h, p, unit, unitY = unit, positionMatrix) {
     if (key && owners.has(key)) {
       const matrix = c.getTransform();
       const corners = [
@@ -305,8 +308,8 @@ const AtlasScene = (() => {
         key,
         revision,
         position: p,
-        unitX: matrix.a * unit,
-        unitY: matrix.d * unitY,
+        positionMatrix: positionMatrix || matrix,
+        unit, unitY,
         owner: owners.get(key),
         value: slots.get(key),
         left: Math.min(...xs),
@@ -395,9 +398,13 @@ const AtlasScene = (() => {
       )
         ? background.layers
         : atlasJacketScene;
-      AtlasSpriteRaster.renderBackground(b, bw, bh, vw, vh, layers, layer =>
-        layer.type === 'jacket' ? jacketReady && canvasBgImage : image(layer.file)
-      );
+      pendingBackground.clear();
+      AtlasSpriteRaster.renderBackground(b, bw, bh, vw, vh, layers, layer => {
+        if (layer.type === 'jacket') return jacketReady && canvasBgImage;
+        const img = image(layer.file);
+        if (!img && layer.file) pendingBackground.add(project.files.get(layer.file)?.blob ?? layer.file);
+        return img;
+      });
     }
     c.drawImage(bgCache, view.left, view.top, vw, vh);
     c.fillStyle = 'rgba(0,0,0,' + bgDim / 100 + ')';
@@ -488,7 +495,7 @@ const AtlasScene = (() => {
       v = slots.get(key),
       img = image(v?.file);
     const start = Math.max(now, n.start),
-      end = Math.min(n.end, now + span * (chart?.atlasLookahead || 1));
+      end = Math.min(n.end, now + displayLead(n, now, span, false));
     if (end <= start) return;
     const rect = v?.rect || (img && [0, 0, img.naturalWidth || img.width, img.naturalHeight || img.height]);
     const guide = n.kind === 'guide',
@@ -687,16 +694,26 @@ const AtlasScene = (() => {
         (slant && k === 4 && !n.critical ? 3 : k) +
         (slant ? '_diagonal' : '');
       const phase = (now / 500) % 1,
-        travel = 2 * ppu * phase * p,
-        dir = [1, 4].includes(n.direction) ? -1 : 1;
+        travel = 2 * ppu * phase * p;
+      const leftRoot = n.direction === 1 || n.direction === 5;
       c.save();
       c.translate(x, y);
-      c.scale(slant ? -dir : 1, down ? -1 : 1);
-      if (slant) c.rotate(-Math.PI / 6);
+      if (slant) {
+        // FlickNoteView rotates/mirrors RotateRoot, animates MoveRoot, and
+        // the SlanArrow child counter-rotates the already diagonal artwork.
+        c.rotate((leftRoot ? -1 : 1) * Math.PI / 6 + (down ? Math.PI : 0));
+        c.scale(leftRoot ? 1 : -1, 1);
+        c.translate(0, -travel);
+      } else c.translate(0, down ? travel : -travel);
+      // LiveNoteSkin.Place offsets the renderer in its parent's coordinate system.
+      const positionMatrix = c.getTransform();
+      const position = slots.get(arrow)?.position;
+      if (position) c.translate(position[0] * unit, -position[1] * unit);
+      if (slant) c.rotate(Math.PI / 6);
+      else if (down) c.scale(1, -1);
       c.globalAlpha *= Math.min(1, 2 - 2 * phase);
-      const ref = atlasBuiltinSprites['v1:' + arrow],
-        size = ref?.rect.slice(2);
-      sprite(c, arrow, 0, -travel, { size, factor: p, unit });
+      const ref = atlasBuiltinSprites['v' + builtin.notes + ':' + arrow];
+      sprite(c, arrow, 0, 0, { size: ref.rect.slice(2), factor: p, unit, positionMatrix });
       c.restore();
     }
   }
@@ -1121,11 +1138,42 @@ const AtlasScene = (() => {
     if (chart === currentBeatmap) return;
     chart = currentBeatmap;
     lastTime = null;
-    visibleSegments = chart?.atlasNotes || [];
-    let maxEnd = 0;
-    endTimes = visibleSegments.map(n => (maxEnd = Math.max(maxEnd, n.end)));
-    events = visibleSegments.filter(n => !n.hidden);
+    const notes = chart?.atlasNotes || [];
+    events = notes.filter(n => !n.hidden);
     lastNoteEnd = events.reduce((end, note) => Math.max(end, note.end, note.start), 0);
+    indexedSpan = 0;
+    visuals = notes.filter(n => !n.hidden || n.end > n.start);
+    enters = new Float64Array(visuals.length);
+    earliest = new Float64Array(visuals.length);
+    latest = new Float64Array(visuals.length);
+  }
+  function displayLead(n, time, span, backward) {
+    return chart?.atlasDisplayLead?.(time, span, n.speedRatio ?? 1, backward) ?? span;
+  }
+  // A balanced tree over chart order indexes each visual's display interval.
+  // Descending traversal preserves draw order and skips whole subtrees, including
+  // expired taps behind a hold, on playback and arbitrary seeks alike.
+  function indexVisuals(lo, hi, span) {
+    const mid = (lo + hi) >>> 1;
+    const note = visuals[mid];
+    enters[mid] = note.start - displayLead(note, note.start, span, true);
+    earliest[mid] = enters[mid];
+    latest[mid] = Math.max(note.start, note.end);
+    function include(child) {
+      earliest[mid] = Math.min(earliest[mid], earliest[child]);
+      latest[mid] = Math.max(latest[mid], latest[child]);
+    }
+    if (lo < mid) include(indexVisuals(lo, mid, span));
+    if (mid + 1 < hi) include(indexVisuals(mid + 1, hi, span));
+    return mid;
+  }
+  function collectVisible(lo, hi, now) {
+    if (lo >= hi) return;
+    const mid = (lo + hi) >>> 1;
+    if (now < earliest[mid] || now > latest[mid]) return;
+    collectVisible(mid + 1, hi, now);
+    if (enters[mid] <= now && now <= Math.max(visuals[mid].end, visuals[mid].start)) visible.push(mid);
+    collectVisible(lo, mid, now);
   }
   function upper(notes, t) {
     let lo = 0,
@@ -1163,28 +1211,36 @@ const AtlasScene = (() => {
           1000 * (0.35 + 3.65 * Math.pow(1 - Math.min(1, Math.max(0, (scrollSpeed - 1) / 11)), 1.31)),
         count = upper(events, now),
         last = events[count - 1];
-      const end = upper(visibleSegments, now + span * (chart?.atlasLookahead || 1));
-      // Older long segments may still cross the judgement line.
-      for (let i = end - 1; i >= 0 && endTimes[i] > now; i--) {
-        const n = visibleSegments[i];
-        if (n.end > now && n.end > n.start) {
-          body(c, n, now, span);
-          if (n.start <= now && !n.hidden && n.kind !== 'guide') sustaining.push(n);
-        }
+      if (indexedSpan !== span) {
+        if (visuals.length) indexVisuals(0, visuals.length, span);
+        indexedSpan = span;
       }
-      for (let i = end - 1; i >= 0; ) {
-        const tick = visibleSegments[i].start;
-        if (tick < now) break;
+      visible.length = 0;
+      collectVisible(0, visuals.length, now);
+      for (const i of visible) {
+        const n = visuals[i];
+        if (n.end <= now || n.end <= n.start) continue;
+        body(c, n, now, span);
+        if (n.start <= now && !n.hidden && n.kind !== 'guide') sustaining.push(n);
+      }
+      for (let j = 0; j < visible.length;) {
+        const i = visible[j++], n = visuals[i];
+        if (n.start < now) break;
+        if (visuals[i - 1]?.start !== n.start && visuals[i + 1]?.start !== n.start) {
+          if (!n.hidden) head(c, n, now, span);
+          continue;
+        }
+        // Use the authored endpoints for the simultaneous line, even if a
+        // chord contains different speeds and one outer note is off screen.
+        let last = i;
+        while (visuals[last + 1]?.start === n.start) last++;
         const chord = [];
-        while (i >= 0 && visibleSegments[i].start === tick) {
-          const n = visibleSegments[i--];
-          if (!n.hidden) chord.push(n);
-        }
-        if (chord.length > 1) {
-          chord.sort((a, b) => a.lane - b.lane);
-          pairLine(c, chord[0], chord.at(-1), now, span);
-        }
-        for (const n of chord) head(c, n, now, span);
+        for (let k = last; k >= 0 && visuals[k].start === n.start; k--)
+          if (!visuals[k].hidden) chord.push(visuals[k]);
+        chord.sort((a, b) => a.lane - b.lane);
+        if (chord.length > 1) pairLine(c, chord[0], chord.at(-1), now, span);
+        for (const member of chord) head(c, member, now, span);
+        while (j < visible.length && visuals[visible[j]].start === n.start) j++;
       }
       const elapsed = last ? now - last.start : Infinity;
       effectQueue.length = 0;

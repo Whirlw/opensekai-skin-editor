@@ -306,7 +306,7 @@ test('Atlas 谱面按 480 tick、BPM 和局部变速进入原播放器', async (
     ])
   ).toEqual([500, 1500, 2]);
   await page.click('#playPauseBtn');
-  await expect.poll(() => page.evaluate(() => audio.currentTime)).toBeGreaterThan(0.3);
+  await expect.poll(() => page.evaluate(() => getPlaybackTimeSeconds())).toBeGreaterThan(0.3);
   await page.click('#playPauseBtn');
   expect(await page.evaluate(() => isPlaying)).toBe(false);
   await page.locator('#progressRange').evaluate(input => {
@@ -314,7 +314,7 @@ test('Atlas 谱面按 480 tick、BPM 和局部变速进入原播放器', async (
     input.dispatchEvent(new Event('input'));
     input.dispatchEvent(new Event('change'));
   });
-  expect(await page.evaluate(() => [audio.currentTime, isPlaying])).toEqual([0.5, false]);
+  expect(await page.evaluate(() => [getPlaybackTimeSeconds(), isPlaying])).toEqual([0.5, false]);
 });
 
 test('原生音符的投影和结算背景保持预制体比例', async ({ page }) => {
@@ -1147,7 +1147,7 @@ test('歌曲和结算分别归零，结算单次淡出并保持黑屏', async ({
   await expect(finish).toBeHidden();
 
   await play.click();
-  await expect.poll(() => page.evaluate(() => audio.currentTime)).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => getPlaybackTimeSeconds())).toBeGreaterThan(0);
   await mode.selectOption('result');
   await expect.poll(async () => Number(await finish.inputValue())).toBeGreaterThan(0);
   await play.click();
@@ -1624,5 +1624,111 @@ test('缺少曲包清单的 ZIP 被拒绝后，当前 Atlas 谱面仍可播放',
   await expect(page.locator('#status')).toContainText('缺少 manifest.json');
   await expect(page.locator('#infoBeatmapTitle')).toHaveText(title);
   await page.click('#playPauseBtn');
-  await expect.poll(() => page.evaluate(() => audio.currentTime)).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => getPlaybackTimeSeconds())).toBeGreaterThan(0);
+});
+
+test('滑键按预制体宽度选图，箭头贴图和移动方向分别变换', async ({ page }) => {
+  await page.goto('/');
+  await page.click('#startupUseDefaultSkinBtn');
+  await expect(page.locator('#startupActions')).toBeHidden();
+  const samples = [];
+  for (const critical of [0, 1])
+    for (const width of [1, 2, 3, 4, 5, 6, 8])
+      for (let direction = 0; direction < 6; direction++)
+        samples.push({ id: samples.length, ticks: (samples.length + 1) * 3840, laneStart: 2,
+          laneEnd: 1 + width, category: direction % 2 ? 8 : 3, type: critical, direction });
+  await page.setInputFiles('#atlasChartInput', {
+    name: 'arrows.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ NoteList: samples }))
+  });
+  await expect(page.locator('#status')).toContainText('arrows.json');
+  await page.waitForFunction(() => ['builtin:sprites-0.png', 'builtin:sprites-1.png']
+    .every(file => AtlasScene.image(file)?.naturalWidth));
+  const rows = await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = 480;
+    c.height = 270;
+    const g = c.getContext('2d');
+    const arrows = Object.entries(atlasBuiltinSprites).filter(([key]) => key.startsWith('v1:notes.notes_flick_arrow_'));
+    let call;
+    g.drawImage = function (img, x, y, w, h, dx, dy, dw, dh) {
+      const ref = arrows.find(([, s]) => s.rect[0] === x && s.rect[1] === y && s.rect[2] === w &&
+        s.rect[3] === h && AtlasScene.image(s.file) === img);
+      if (!ref) return;
+      const m = this.getTransform();
+      const pivot = m.transformPoint({ x: dx + dw / 2, y: dy + dh });
+      call = { key: ref[0].split('arrow_')[1], linear: [m.a, m.b, m.c, m.d].map(v => Math.round(4 * v * 100)),
+        x: pivot.x * 4, y: pivot.y * 4 };
+    };
+    return currentBeatmap.atlasNotes.map(n => {
+      call = null;
+      AtlasScene.draw(g, c.width, c.height, n.start - 125);
+      return call;
+    });
+  });
+  const span = 1000 * (0.35 + 3.65 * (6 / 11) ** 1.31);
+  const p = 1.06 ** (-45 * 125 / span), travel = 2 * 108 * 0.75 * p;
+  for (const [i, note] of samples.entries()) {
+    const width = note.laneEnd - note.laneStart + 1;
+    const dir = note.direction, slant = dir % 3 !== 0, down = dir >= 3;
+    const slot = slant && width === 4 && !note.type ? 3 : Math.min(width, 6);
+    expect(rows[i]?.key).toBe((note.type ? 'crtcl_' : '') + '0' + slot + (slant ? '_diagonal' : ''));
+    expect(rows[i].linear.map(v => v || 0)).toEqual([[2, 5].includes(dir) ? -100 : 100, 0, 0, down ? -100 : 100]);
+    const x = 960 + (2 + width / 2 - 6) * 1.19 * 108 * p;
+    const y = 540 - 5.46 * 108 + 8.42 * 108 * p;
+    expect(rows[i].x).toBeCloseTo(x + (slant ? ([1, 4].includes(dir) ? -0.5 : 0.5) * travel : 0), 4);
+    expect(rows[i].y).toBeCloseTo(y + (down ? 1 : -1) * travel * (slant ? Math.sqrt(3) / 2 : 1), 4);
+  }
+});
+
+test('长谱面前后跳转只投影当前音符，无伴奏使用播放时钟', async ({ page }) => {
+  await page.goto('/');
+  await page.click('#startupUseDefaultSkinBtn');
+  await expect(page.locator('#startupActions')).toBeHidden();
+  const result = await page.evaluate(async () => {
+    const notes = Array.from({length: 20000}, (_, id) =>
+      ({ id, ticks: id * 96, category: 0, laneStart: 1, laneEnd: 2, nextConnectionId: -1 }));
+    notes[0].category = 9;
+    notes[0].nextConnectionId = notes.length - 2;
+    notes.at(-1).speedRatio = 0.00005;
+    await AtlasCharts.open(new File([JSON.stringify({NoteList: notes})], 'long.json'));
+    const counts = [];
+    const scroll = currentBeatmap.atlasScroll;
+    let hits = 0;
+    currentBeatmap.atlasScroll = (...args) => { hits++; return scroll(...args); };
+    const c = document.createElement('canvas');
+    c.width = 320;
+    c.height = 180;
+    for (const time of [1400000, 100000, 1400000]) {
+      hits = 0;
+      seekPlayback(time / 1000);
+      AtlasScene.draw(c.getContext('2d'), c.width, c.height, getPlaybackTimeSeconds() * 1000);
+      counts.push(hits);
+    }
+    return { counts, src: audio.getAttribute('src'), seconds: getPlaybackTimeSeconds() };
+  });
+  expect(result.src).toBeNull();
+  expect(result.seconds).toBe(1400);
+  expect(result.counts[0]).toBe(result.counts[2]);
+  for (const count of result.counts) {
+    expect(count).toBeGreaterThan(10);
+    expect(count).toBeLessThan(40);
+  }
+});
+
+test('音符显示窗口按自身速度跨越停速和反向流速', async ({ page }) => {
+  await page.goto('/');
+  const leads = await page.evaluate(async () => {
+    await AtlasCharts.open(new File([JSON.stringify({
+      NoteList: [{ id: 1, category: 3, ticks: 48000, laneStart: 2, laneEnd: 3 }],
+      MusicScoreEventDataList: [[9600, -1], [19200, 0], [28800, 1]].map(([ticks, changeValue]) =>
+        ({ ticks, changeValue, eventType: 1 }))
+    })], 'scroll.json'));
+    const lead = currentBeatmap.atlasDisplayLead;
+    return [lead(10700, 2000, 1, true), lead(9300, 2000, 1, false),
+      lead(44250, 2000, -2, true), lead(44250, 2000, 0, true),
+      lead(30500, 2000, 1, true)];
+  });
+  expect(leads.slice(0, 4)).toEqual([1400, 1400, 1000, 0]);
+  // A short stretch after a ten-second stop can still be visible from before it.
+  expect(leads[4]).toBeGreaterThanOrEqual(10500);
 });

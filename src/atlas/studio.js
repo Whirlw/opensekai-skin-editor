@@ -108,8 +108,9 @@ const AtlasStudio = (() => {
       hit,
       x: e.clientX,
       y: e.clientY,
-      dx: stage.width / b.width / hit.unitX,
-      dy: stage.height / b.height / hit.unitY
+      dx: stage.width / b.width,
+      dy: stage.height / b.height,
+      inverse: hit.positionMatrix.inverse()
     };
     stage.setPointerCapture(e.pointerId);
   });
@@ -119,7 +120,8 @@ const AtlasStudio = (() => {
       dx = e.clientX - g.x,
       dy = e.clientY - g.y;
     if (!g.position && Math.hypot(dx, dy) < 4) return;
-    const pos = [g.hit.position[0] + dx * g.dx, g.hit.position[1] - dy * g.dy].map(
+    const delta = g.inverse.transformPoint(new DOMPoint(dx * g.dx, dy * g.dy, 0, 0));
+    const pos = [g.hit.position[0] + delta.x / g.hit.unit, g.hit.position[1] - delta.y / g.hit.unitY].map(
       n => Math.round(n * 1000) / 1000
     );
     if (AtlasScene.moveSlot(g.hit, pos)) g.position = pos;
