@@ -125,9 +125,12 @@ export async function createAtlasLive({assetsBase = new URL('.', import.meta.url
     audioCues() { ready(); return scene.audioScore().cues.map(cue => ({...cue})); },
     setGroup(category, id) {
       ready();
-      const group = project.manifest.groups.find(g => g.category === category && g.id === id);
-      if (!group) throw new Error('Unknown group: ' + category + '/' + id);
-      scene.auditionGroup(group);
+      if (id === null && Object.hasOwn(atlasCategories, category)) scene.auditionBuiltin(category);
+      else {
+        const group = project.manifest.groups.find(g => g.category === category && g.id === id);
+        if (!group) throw new Error('Unknown group: ' + category + '/' + id);
+        scene.auditionGroup(group);
+      }
       staticPlates.clear();
     },
     drawResult(ctx, time, event = 'allPerfect', options = {}) {

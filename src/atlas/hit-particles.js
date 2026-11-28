@@ -521,7 +521,8 @@ function createAtlasHitParticles(AtlasEffectSurface) {
       tint[i] = Math.round(255 * track.startColor[i] * (e.fade ? colorAt(e.fade.rgb, t, i + 1) : 1)) / 255;
     const gpu = AtlasEffectSurface.active(c);
     const opacity = Math.min(1, alpha);
-    const src = gpu ? { img, rect, color: tint, opacity: e.additive ? -opacity : opacity } : tile(img, rect, tint);
+    const src = gpu ? { img, rect, color: tint, palette: opts.palette, opacity: e.additive ? -opacity : opacity }
+      : tile(img, rect, tint, opts.style);
     const grow = curve(e.grow ?? 1, t, pick);
     const holdSheet = opts.holdBeam && e.name === 'aura';
     const width = (holdSheet ? laneUnit : track.size) * grow;

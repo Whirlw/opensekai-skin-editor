@@ -24,7 +24,7 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     hits = [],
     redraw = 0;
   let chart,
-    events = [], audioCues, audioKeys,
+    events = [], feedback = [], audioCues, audioKeys,
     visuals = [],
     enters, earliest, latest,
     indexedSpan = 0,
@@ -55,6 +55,10 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
       const config = presets?.[category];
       let ids = config?.groups ?? (presets ? [] : candidates.slice(0, 1).map(g => g.id));
       const pick = audition.get(category);
+      if (pick === null) {
+        categories[category] = {groups: [], overrides: {}};
+        continue;
+      }
       if (pick && candidates.some(g => g.id === pick))
         ids = [pick, ...ids.slice(1).filter(id => id !== pick)];
       categories[category] = { groups: [...ids], overrides: { ...config?.overrides } };
@@ -288,8 +292,8 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
       c.closePath();
       c.clip();
     }
-    if (options.tint) {
-      const tinted = planeSource(img, { rect, color: options.tint });
+    if (options.tint || options.style) {
+      const tinted = planeSource(img, { rect, color: options.tint || identityTint, style: options.style });
       paintSprite(c, tinted.img, tinted.rect, left, top, w, h, v);
     } else paintSprite(c, img, rect, left, top, w, h, v);
     c.restore();
@@ -340,18 +344,23 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     c.closePath();
     c.fill();
   }
+  // NextRushPalette.cginc maps texture luminance through the selected midtone.
+  const palette = [null, [0.5, 0.5, 0.5], [1, 0.25, 0.36], [0.22, 1, 0.60],
+    [0.25, 0.57, 1], [1, 0.88, 0.25], [0.75, 0.42, 1], [0.26, 0.95, 1], [0.16, 0.16, 0.16]];
+  const identityTint = [1, 1, 1];
   const planes = new WeakMap();
   const particleTints = new WeakMap();
   function planeSource(img, layer, cache = planes) {
     const r = layer.rect;
     const tint = layer.color;
-    if (tint.slice(0, 3).every(n => n === 1)) return { img, rect: r };
+    const style = layer.style || 0;
+    if (!style && tint.slice(0, 3).every(n => n === 1)) return { img, rect: r };
     let map = cache.get(img);
     if (!map) {
       map = new Map();
       cache.set(img, map);
     }
-    const key = [...r, ...tint].join(',');
+    const key = [...r, ...tint, style].join(',');
     if (map.has(key)) return map.get(key);
     const part = document.createElement('canvas');
     part.width = r[2];
@@ -364,6 +373,13 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
       data[i] *= tint[0];
       data[i + 1] *= tint[1];
       data[i + 2] *= tint[2];
+      if (style) {
+        const light = 2 * (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255;
+        for (let channel = 0; channel < 3; channel++) {
+          const color = palette[style][channel];
+          data[i + channel] = 255 * (Math.min(1, light) * color + Math.max(0, light - 1) * (1 - color));
+        }
+      }
     }
     g.putImageData(pixels, 0, 0);
     const entry = { img: part, rect: [0, 0, part.width, part.height] };
@@ -465,8 +481,12 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
   }
   function notePos(n, t, now, span, lane, width) {
     const scroll = n.scroll || chart?.atlasScroll;
-    const speed = scroll ? scroll(now, t) * (n.speedRatio ?? 1) : 1;
-    const p = approach(t - now, span, speed);
+    const afterDamage = n.kind === 'damage' && now > t;
+    const speed = scroll ? (afterDamage ? scroll(t, now) : scroll(now, t)) * (n.speedRatio ?? 1) : 1;
+    // Geometry for captions can follow a retired hazard beyond the line.
+    const p = afterDamage && speed !== 0
+      ? 1.06 ** (Math.min(1, (now - t) * Math.abs(speed) / span) * 45)
+      : approach(t - now, span, speed);
     const [targetX] = point(lane + width / 2, 1);
     const sx = speed < 0 ? 2 * targetX - mid : mid,
       sy = speed < 0 ? 2 * judgeY - farY : farY;
@@ -474,7 +494,7 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     return { x: sx + (targetX - sx) * p, y: sy + (judgeY - sy) * p, w: unit * width, unit, p };
   }
   function noteKey(n) {
-    if (n.damage) return 'notes.notes_damage';
+    if (n.kind === 'damage') return 'notes.notes_damage';
     if (n.category === 2) return 'notes.notes_long_among' + (n.critical ? '_crtcl' : '');
     const friction = [4, 6, 8].includes(n.category) || n.kind === 'trace';
     if (friction) return 'notes.notes_' + (n.critical ? 5 : n.category === 8 ? 6 : 4);
@@ -573,7 +593,10 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     const elapsed = now - owner.start;
     const pressed = !guide && elapsed > 0 && (n.hold?.active ?? true)
       ? 0.5 - 0.5 * Math.cos(elapsed * Math.PI / 250) : 0;
-    const band = img && !guide ? holdBand(img, rect, owner.critical, pressed, mesh) : null;
+    // NoteLineView multiplies the line texture. Neutral leaves both RGB bands intact.
+    const bodyTint = n.segmentStyle > 1 ? palette[n.segmentStyle] : identityTint;
+    const source = img && !guide && (bodyTint === identityTint ? {img, rect} : planeSource(img, {rect, color: bodyTint}));
+    const band = source ? holdBand(source.img, source.rect, n.segmentCritical ?? owner.critical, pressed, mesh) : null;
     const steps = Math.max(1, Math.ceil((100 * (end - start)) / (n.end - n.start)));
     const tint = band ? white : n.critical ? guideGold : guideGreen;
     const edgeScale = 0.4 * ppu * (v?.scale?.[0] ?? 1);
@@ -670,11 +693,11 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     c.restore();
     return true;
   }
-  function noteHead(c, key, x, y, width, p, measure = false) {
-    const v = slots.get(key),
-      img = image(v?.file);
-    if (!img) return false;
-    const r = v.rect || [0, 0, img.naturalWidth || img.width, img.naturalHeight || img.height];
+  function noteHead(c, key, x, y, width, p, measure = false, style = 0) {
+    const v = slots.get(key), original = image(v?.file);
+    if (!original) return false;
+    const rect = v.rect || [0, 0, original.naturalWidth || original.width, original.naturalHeight || original.height];
+    const {img, rect: r} = style ? planeSource(original, {rect, color: identityTint, style}) : {img: original, rect};
     // The reference 354×186 note has 100 px sliced caps and 55 px transparent body insets.
     const nominalWidth = width * laneWidth + 110,
       nominalHeight = 186;
@@ -775,6 +798,7 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     c.restore();
   }
   function head(c, n, now, span) {
+    if (n.kind === 'damage' && now >= n.start) return;
     const { x, y, w, unit, p } = notePos(n, n.start, now, span, n.lane, n.width),
       h = Math.max(3, unit * 0.68),
       key = noteKey(n);
@@ -782,14 +806,14 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     function simpleNote(key) {
       const set = builtin.notes;
       const reference = atlasBuiltinSprites['v' + set + ':' + key];
-      return sprite(c, key, x, y, { size: reference?.rect.slice(2), factor: p, unit });
+      return sprite(c, key, x, y, { size: reference?.rect.slice(2), factor: p, unit, style: n.style });
     }
     if (n.category === 2) {
       simpleNote(key);
       return;
     }
     if (n.category === 12) return;
-    if (!noteHead(c, key, x, y, n.width, p)) {
+    if (!noteHead(c, key, x, y, n.width, p, false, n.style)) {
       const colors = n.critical
         ? ['#fff9ae', '#f5b847']
         : n.kind === 'flick'
@@ -852,7 +876,7 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
         c.scale(n.direction === 5 ? -1 : 1, dedicated ? 1 : -1);
       } else if (slant) c.rotate(Math.PI / 6);
       c.globalAlpha *= down ? 1 - phase ** 3 : Math.min(1, 2 - 2 * phase);
-      sprite(c, arrow, 0, 0, { size: ref.rect.slice(2), pivot: ref.pivot, factor: p, unit, positionMatrix });
+      sprite(c, arrow, 0, 0, { size: ref.rect.slice(2), pivot: ref.pivot, factor: p, unit, positionMatrix, style: n.style });
       c.restore();
     }
   }
@@ -1067,12 +1091,14 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     return true;
   }
   const effectQueue = [];
-  function queueEffect(key, lane, elapsed, seed, { width = 1, angle = 0, birthLane } = {}) {
+  function queueEffect(key, lane, elapsed, seed, { width = 1, angle = 0, birthLane, style = 0 } = {}) {
     const layers = fxTemplates.get(key);
     if (!layers) return;
     const slot = slots.get(key),
       fx = AtlasHitParticles;
     const opts = fx.options(lane, slot, width, angle);
+    opts.style = style;
+    opts.palette = palette[style];
     if (slot?.kind === 'sequence') {
       for (const [i, layer] of slot.layers.entries()) {
         const frame = sequenceFrame(layer, elapsed),
@@ -1090,7 +1116,7 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
             c.globalCompositeOperation = layers[0]?.additive ? 'lighter' : 'source-over';
             fx.quad(
               c,
-              { img, rect: frame.rect },
+              style ? planeSource(img, {rect: frame.rect, color: identityTint, style}) : { img, rect: frame.rect },
               fx.place([x * unit, y * unit, 0], opts, true),
               fx.place([w * sx * unit, 0, 0], opts, false),
               fx.place([0, h * sy * unit, 0], opts, false),
@@ -1124,8 +1150,8 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
       });
     }
   }
-  function particleTile(img, rect, color) {
-    return planeSource(img, { rect, color }, particleTints);
+  function particleTile(img, rect, color, style) {
+    return planeSource(img, { rect, color, style }, particleTints);
   }
   const judgmentCaptions = new Set(['judgment.fast', 'judgment.late', 'judgment.flickMiss']);
   function previewJudgment() {
@@ -1169,7 +1195,7 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     const prefix = 'hitFx.' + (n.critical ? 'critical.' : '');
     if (n.kind === 'guide' || n.width <= 0) return;
     if (n.category === 2 || n.category === 12 || n.kind === 'trace') {
-      queueEffect(prefix + (n.kind === 'trace' ? 'trace.aura' : 'tick.aura'), center, elapsed, seed);
+      queueEffect(prefix + (n.kind === 'trace' ? 'trace.aura' : 'tick.aura'), center, elapsed, seed, {style: n.style});
       return;
     }
     // Slot audition previews the matching effect. The autoplay text selector only changes glyphs.
@@ -1184,7 +1210,7 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     for (let i = Math.max(0, Math.floor(n.lane)); i < Math.min(12, Math.ceil(n.lane + n.width)); i++) {
       const bit = 1 << i;
       if (occupied & bit) continue;
-      queueEffect(laneKey, i + 0.5, elapsed, seed + i);
+      queueEffect(laneKey, i + 0.5, elapsed, seed + i, {style: n.style});
       occupied |= bit;
     }
     activeLanes.set(laneKey, occupied);
@@ -1192,12 +1218,12 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     const spacing = n.width / count;
     // TapEffectView.TapAura rents one controller per covered lane, including fractional spans.
     for (let i = 0; i < count; i++)
-      queueEffect(base + '.aura', n.lane + (i + 0.5) * spacing, elapsed, seed + i * 7919);
-    queueEffect(base + '.particles', center, elapsed, seed);
+      queueEffect(base + '.aura', n.lane + (i + 0.5) * spacing, elapsed, seed + i * 7919, {style: n.style});
+    queueEffect(base + '.particles', center, elapsed, seed, {style: n.style});
     if (n.kind === 'flick')
       queueEffect(base + '.flash', center, elapsed, seed, {
         width: n.width,
-        angle: [0, 15, -15, 180, 165, 195][n.direction] || 0
+        style: n.style, angle: [0, 15, -15, 180, 165, 195][n.direction] || 0
       });
   }
   // Unity animation clips store Hermite tangents. Infinite tangents are stepped keys.
@@ -1314,6 +1340,7 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     const notes = chart?.atlasNotes || [];
     audioCues = null;
     events = notes.filter(n => !n.hidden);
+    feedback = events.filter(n => n.kind !== 'damage');
     lastNoteEnd = events.reduce((end, note) => Math.max(end, note.end, note.start), 0);
     indexedSpan = 0;
     visuals = notes.filter(n => !n.hidden || n.end > n.start);
@@ -1326,6 +1353,10 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     if (!audioCues) {
       const cues = [];
       for (const n of chart?.atlasNotes || []) {
+        if (n.kind === 'damage') {
+          if (n.avoidCue && !n.hidden) cues.push({key:'audio.' + n.avoidCue, start:n.start / 1000});
+          continue;
+        }
         if (!n.hidden) {
           const base = n.kind === 'flick' ? 'flick' : n.kind === 'trace' ? 'trace'
             : n.category === 2 ? 'connect' : 'perfect';
@@ -1421,7 +1452,8 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
         last = events[count - 1];
       const elapsed = last ? now - last.start : Infinity;
       if (layer === 'hud' || layer === 'combo') { hud(c, count, events.length, elapsed, now, layer); return; }
-      if (layer === 'judgment') { drawJudgment(c, last, elapsed); return; }
+      const hitCount = upper(feedback, now), lastHit = feedback[hitCount - 1];
+      if (layer === 'judgment') { drawJudgment(c, lastHit, now - lastHit?.start); return; }
       if (indexedSpan !== span) {
         if (visuals.length) indexVisuals(0, visuals.length, span);
         indexedSpan = span;
@@ -1460,21 +1492,23 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
         for (let k = last; k >= 0 && visuals[k].start === n.start; k--)
           if (!visuals[k].hidden) chord.push(visuals[k]);
         chord.sort((a, b) => a.lane - b.lane);
-        if (chord.length > 1) pairLine(c, chord[0], chord.at(-1), now, span, previousStrips);
+        const paired = chord.filter(member => member.kind !== 'damage');
+        if (paired.length > 1) pairLine(c, paired[0], paired.at(-1), now, span, previousStrips);
         for (const member of chord) head(c, member, now, span);
         while (j < visible.length && visuals[visible[j]].start === n.start) j++;
       }
       effectQueue.length = 0;
       const activeLanes = new Map();
-      for (let i = count - 1; drawEffects && i >= 0 && now - events[i].start < hitWindow + 1000 / effectFps; i--)
-        hit(events[i], now, activeLanes);
+      for (let i = hitCount - 1; drawEffects && i >= 0 && now - feedback[i].start < hitWindow + 1000 / effectFps; i--)
+        hit(feedback[i], now, activeLanes);
       for (const n of sustaining) {
         const owner = n.hold || n;
         const t = laneProgress(n.lineType, (now - n.start) / (n.end - n.start)),
           lane = n.lane + (n.endLane - n.lane) * t,
           width = n.width + (n.endWidth - n.width) * t;
         const center = lane + width / 2,
-          base = 'hitFx.' + (owner.critical ? 'critical.' : '') + 'long.hold.';
+          critical = n.segmentCritical ?? owner.critical,
+          base = 'hitFx.' + (critical ? 'critical.' : '') + 'long.hold.';
         const chain = n.hold?.segments, start = owner.start;
         const seed = burstSeed(owner, now);
         function birthLane(age) {
@@ -1489,11 +1523,12 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
         }
         const elapsed = effectAge(start, now);
         if (drawEffects) {
-          queueEffect(base + 'aura', center, elapsed, seed, { width, birthLane });
-          queueEffect(base + 'particles', center, elapsed, seed, { birthLane });
+          queueEffect(base + 'aura', center, elapsed, seed, { width, birthLane, style: n.segmentStyle });
+          queueEffect(base + 'particles', center, elapsed, seed, { birthLane, style: n.segmentStyle });
         }
         if (drawNotes && (owner.category === 1 || owner.category == null))
-          head(c, { ...n, category: owner.category, critical: owner.critical, kind: owner.kind, lane, width, start: now }, now, span);
+          head(c, { ...n, category: owner.category, critical, kind: owner.kind,
+            style: n.segmentStyle || owner.style, lane, width, start: now }, now, span);
       }
       if (!drawEffects) return;
       c.save();
@@ -1508,7 +1543,7 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
         effectQueue.length = 0;
       }
       if (offline) return;
-      drawJudgment(c, last, elapsed);
+      drawJudgment(c, lastHit, now - lastHit?.start);
       hud(c, count, events.length, elapsed, now);
       lastTime = isPlaying && !isSeeking ? now : null;
     } finally {
@@ -1592,7 +1627,7 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
         y: bounds ? (bounds.top + bounds.bottom) / 2 : p.y,
         anchorX: p.x, anchorY: p.y, width: p.w, scale: p.p, bounds: bounds || null,
         visible: Boolean(bounds && bounds.right > 0 && bounds.left < W && bounds.bottom > 0 && bounds.top < H &&
-          n.category !== 12 && time <= at && time >= at - displayLead(n, at, span, true)) };
+          n.category !== 12 && (n.kind === 'damage' ? time < at : time <= at) && time >= at - displayLead(n, at, span, true)) };
     },
     pick,
     moveSlot,
@@ -1601,6 +1636,7 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     textureDraft,
     setProject,
     auditionGroup,
+    auditionBuiltin(category) { audition.set(category, null); resolve(); },
     selection,
     preset,
     stopSounds,

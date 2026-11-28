@@ -7,7 +7,7 @@ function createAtlasEffectSurface() {
     textures = new WeakMap();
   const capacity = 512, stride = 13;
   const vertices = new Float32Array(capacity * 4 * stride);
-  let count = 0, batchTexture, exportPass, additiveBatch;
+  let count = 0, batchTexture, batchPalette, exportPass, additiveBatch;
   function create() {
     const canvas = document.createElement('canvas');
     const gl = canvas.getContext('webgl', {
@@ -58,6 +58,7 @@ function createAtlasEffectSurface() {
       gl.FRAGMENT_SHADER,
       `precision highp float;
       uniform sampler2D sheet;
+      uniform vec4 palette;
       uniform bool holdPass;
       varying highp vec4 bounds, tint;
       varying highp vec2 uv;
@@ -73,7 +74,12 @@ function createAtlasEffectSurface() {
         }
         vec4 color = texture2D(sheet,clamp(uv,bounds.xy,bounds.zw));
         // A negative opacity encodes the native additive pass: add RGB, keep destination alpha.
-        gl_FragColor = vec4(color.rgb*tint.rgb*abs(tint.a),color.a*max(0.0,tint.a));
+        vec3 rgb = color.rgb*tint.rgb;
+        if (palette.a > 0.0 && color.a > 0.0) {
+          float light = 2.0*dot(rgb/color.a,vec3(0.299,0.587,0.114));
+          rgb = mix(palette.rgb*min(light,1.0),vec3(1.0),clamp(light-1.0,0.0,1.0))*color.a;
+        }
+        gl_FragColor = vec4(rgb*abs(tint.a),color.a*max(0.0,tint.a));
       }`
     );
     gl.linkProgram(program);
@@ -83,7 +89,7 @@ function createAtlasEffectSurface() {
     }
     gl.useProgram(program);
     const uniforms = {};
-    for (const key of ['screen', 'backdrop', 'holdPass'])
+    for (const key of ['screen', 'backdrop', 'holdPass', 'palette'])
       uniforms[key] = gl.getUniformLocation(program, key);
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
@@ -158,6 +164,8 @@ function createAtlasEffectSurface() {
       1
     ]);
     exportPass = pass;
+    batchPalette = null;
+    gl.uniform4f(uniforms.palette, 0, 0, 0, 0);
     if (pass) {
       // For compositing, normal paint and additive light have separate transparent targets.
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -221,6 +229,14 @@ function createAtlasEffectSurface() {
         additiveBatch = additive;
       }
       opacity = Math.abs(opacity);
+    }
+    const palette = src.palette || null;
+    if (batchPalette !== palette) {
+      flush();
+      const {gl, uniforms} = renderer;
+      if (palette) gl.uniform4f(uniforms.palette, ...palette, 1);
+      else gl.uniform4f(uniforms.palette, 0, 0, 0, 0);
+      batchPalette = palette;
     }
     selectTexture(img);
     drewEffects = true;

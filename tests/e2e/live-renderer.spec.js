@@ -165,3 +165,80 @@ test('宣传片 entities 格式保留 BPM、偏移、浮点宽度、长条引用
   expect(result.slow).toBeGreaterThan(result.fast);expect(result.held).toBe(true);
   expect(result.cues).toContainEqual({key:'audio.long',start:1.125,end:2.125});
 });
+
+test('伤害键在目标拍退场，同拍普通键独立出声和显示反馈', async ({page}) => {
+  await boot(page);
+  const result = await page.evaluate(async () => {
+    const entity = (archetype, lane) => ({archetype, data: [
+      {name:'#BEAT', value:2}, {name:'lane', value:lane}, {name:'size', value:1}]});
+    const tap = entity('NormalTapNote', -2), hazard = entity('DamageNote', 3);
+    const make = (...entities) => factory({chart:{entities}});
+    const single = await make(tap), mixed = await make(tap, hazard), avoided = await make(hazard);
+    const c = context(), n = avoided.notes[0];
+    function sample(l, t, key) { l.draw(c, t, {layers:layer(key)}); return bytes(c); }
+    const before = sample(avoided, 976, 'notes');
+    const approach = avoided.notePose(n, 976);
+    const scale = c.canvas.height / 1080;
+    const col = Math.round(approach.anchorX * scale);
+    let solidRows = 0;
+    for (let y = 0; y < c.canvas.height; y++)
+      if (before[4 * (y * c.canvas.width + col) + 3] > 180) solidRows++;
+    const override = entity('DamageNote', 0);
+    override.data.push({name:'effectKind', value:3});
+    const audible = await make(override);
+    const middle = mixed.notes.find(note => note.kind === 'damage');
+    const pose = avoided.notePose(n, 999);
+    const result = {cues:avoided.audioCues(), mixedCues:mixed.audioCues(), kind:middle.kind,
+      // Unity's 354×186 Damage sprite has 44 solid rows at its center, plus a translucent glow.
+      thin:Math.abs(solidRows - 44 * approach.scale * scale) <= 1,
+      override:audible.audioCues(),
+      purple:before.some((v, i) => i % 4 === 0 && before[i+3] > 180 && before[i+2] > before[i+1] && v > before[i+1]),
+      visible:pose.visible, retired:!avoided.notePose(n, 1000).visible,
+      after:avoided.notePose(n, 1020).anchorY > avoided.geometry.judgeY,
+      empty:['effects','judgment','notes'].every(k => sample(avoided, 1020, k).every(v => v === 0)),
+      combo:sample(avoided, 1020, 'combo').some(v => v !== 0),
+      same:['effects','judgment'].every(k => !maxDiff(sample(mixed, 1050, k), sample(single, 1050, k)))};
+    for (const l of [single, mixed, avoided, audible]) l.dispose();
+    return result;
+  });
+  expect(result).toEqual({cues:[], mixedCues:[{key:'audio.perfect', start:1}], kind:'damage',
+    thin:true, purple:true, visible:true, retired:true, after:true, empty:true, combo:true, same:true,
+    override:[{key:'audio.flick', start:1}]});
+});
+
+test('长条端点、条身和持续粒子分别取色，分类可往返内置美术', async ({page}) => {
+  await boot(page);
+  const skin = await pack(page, 'magenta');
+  const result = await page.evaluate(async skin => {
+    const c = context();
+    const sample = (l, t, k) => { l.draw(c, t, {layers:layer(k)}); return bytes(c); };
+    const make = (style, segmentKind) => {
+      const entities = ['NormalHeadTapNote', 'NormalTailReleaseNote'].map((archetype, i) => ({
+        archetype, name:i ? 'tail' : 'head', data:[
+          {name:'#BEAT', value:i ? 5 : 2}, {name:'lane', value:0}, {name:'size', value:1.5},
+          {name:'style', value:style}, {name:'segmentKind', value:segmentKind},
+          i ? {name:'activeHead', ref:'head'} : {name:'next', ref:'tail'}]}));
+      return factory({chart:{entities}});
+    };
+    const blue = await make(4, 14), green = await make(3, 13), split = await make(3, 14);
+    const matches = (a,b,t,k) => !maxDiff(sample(a,t,k), sample(b,t,k));
+    const checks = [matches(split,green,950,'notes'), !matches(blue,green,950,'notes'),
+      matches(split,blue,1400,'holds'), !matches(blue,green,1400,'holds'),
+      matches(split,blue,2100,'effects'), !matches(blue,green,2100,'effects'),
+      !matches(blue,green,1040,'effects')];
+    for (const l of [blue,green,split]) l.dispose();
+    for (const [style,kind] of [[9,1],[0,19]]) {
+      try { (await make(style,kind)).dispose(); checks.push(false); }
+      catch (err) { checks.push(/Unsupported NextRUSH/.test(err.message)); }
+    }
+    const packed = await factory({chart:input, scrollSpeed:9, pack:Uint8Array.from(atob(skin), v => v.charCodeAt(0))});
+    const custom = sample(packed,485,'notes');
+    packed.setGroup('notes',null);
+    checks.push(matches(packed,live,485,'notes'), !!maxDiff(custom,sample(packed,485,'notes')));
+    packed.setGroup('notes','keys');
+    checks.push(!maxDiff(custom,sample(packed,485,'notes')));
+    packed.dispose();
+    return checks;
+  },skin);
+  expect(result).toEqual(Array(result.length).fill(true));
+});
