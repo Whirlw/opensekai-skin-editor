@@ -81,7 +81,10 @@ const AtlasHitParticles = (() => {
       return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
     };
   }
-  function pose(e, v, position = false) {
+  // Emitter transforms are fixed by the prefab. Compose them once for positions
+  // and directions (the two use different scaling rules in local scale mode).
+  const transforms = new WeakMap();
+  function composePose(e, v, position) {
     for (let i = 0; i < e.pose.length; i++) {
       const [offset, q, scale] = e.pose[i];
       if (position || e.hierarchy || i === 0) v = times(v, scale);
@@ -89,6 +92,23 @@ const AtlasHitParticles = (() => {
       if (position) v = add(v, offset);
     }
     return v;
+  }
+  function pose(e, v, position = false) {
+    let basis = transforms.get(e);
+    if (!basis) transforms.set(e, (basis = []));
+    const index = position ? 1 : 0;
+    let m = basis[index];
+    if (!m) {
+      const origin = position ? composePose(e, zero, true) : zero;
+      m = basis[index] = [origin, ...[right, up, forward].map(axis => {
+        const p = composePose(e, axis, position);
+        return p.map((value, i) => value - origin[i]);
+      })];
+    }
+    const [o, x, y, z] = m;
+    return [o[0] + x[0]*v[0] + y[0]*v[1] + z[0]*v[2],
+      o[1] + x[1]*v[0] + y[1]*v[1] + z[1]*v[2],
+      o[2] + x[2]*v[0] + y[2]*v[1] + z[2]*v[2]];
   }
   function spawn(shape, roll, beam, burstPhase) {
     let p = zero,
@@ -138,14 +158,23 @@ const AtlasHitParticles = (() => {
     return [add(offset, euler(times(p, shape.scale), rx, ry, rz)), euler(dir, rx, ry, rz)];
   }
   const histories = new WeakMap();
+  let particleFrame = 0;
   function trajectory(e, seed, beam, birthPhase, burstPhase) {
     let cache = histories.get(e);
     if (!cache) {
-      cache = new Map();
+      cache = { swept: particleFrame, tracks: new Map() };
       histories.set(e, cache);
+    } else if (particleFrame - cache.swept >= 16) {
+      // Evict inactive tracks, never the still-visible tail of a wide chord.
+      for (const [key, track] of cache.tracks)
+        if (track.seen < particleFrame - 1) cache.tracks.delete(key);
+      cache.swept = particleFrame;
     }
-    const key = seed + '/' + beam + '/' + birthPhase + '/' + burstPhase;
-    if (cache.has(key)) return cache.get(key);
+    const existing = cache.tracks.get(seed);
+    if (existing && existing.beam === beam && existing.birthPhase === birthPhase && existing.burstPhase === burstPhase) {
+      existing.seen = particleFrame;
+      return existing;
+    }
     const roll = random(seed),
       pick = roll(),
       life = curve(e.life, birthPhase, pick);
@@ -156,7 +185,7 @@ const AtlasHitParticles = (() => {
         ? [1, 2, 3].map(i => colorAt(e.randomGradient.rgb, colorMix, i)).concat(colorAt(e.randomGradient.alpha, colorMix, 1))
         : e.tint.map((v, i) => mix(e.minTint?.[i] ?? v, v, colorMix));
     const track = {
-      life,
+      seen: particleFrame, beam, birthPhase, burstPhase, life,
       pick,
       sizePick: roll(),
       framePick: roll(),
@@ -167,9 +196,11 @@ const AtlasHitParticles = (() => {
       rotation: e.angular && typeof e.angular !== 'number' ? [0] : null,
       picks: [roll(), roll(), roll()]
     };
+    track.size = curve(e.size, birthPhase, track.sizePick);
+    track.height = e.height === undefined ? track.size : curve(e.height, birthPhase, track.sizePick);
+    track.frameStart = e.sheet ? curve(e.sheet[2], birthPhase, track.framePick) : 0;
     if (e.orbital) track.orbitCenter = pose(e, zero, true);
-    if (cache.size >= 256) cache.delete(cache.keys().next().value);
-    cache.set(key, track);
+    cache.tracks.set(seed, track);
     return track;
   }
   function field(e, track, name, t, beam) {
@@ -180,6 +211,11 @@ const AtlasHitParticles = (() => {
   }
   // Cache fixed time steps. Pausing, seeking and exporting a frame sample the same trajectory.
   function sample(e, track, age, beam) {
+    if (!e.velocity && !e.force && !e.clamp && !e.orbital && !track.rotation &&
+      (e.speedModifier === undefined || typeof e.speedModifier === 'number')) {
+      const v = track.velocity, dt = age * (e.speedModifier ?? 1);
+      return [add(track.position[0], mul(v, dt)), mul(v, e.speedModifier ?? 1), age * (e.angular || 0)];
+    }
     const hz = 60,
       idx = Math.floor(age * hz),
       pts = track.position;
@@ -213,10 +249,11 @@ const AtlasHitParticles = (() => {
       pts.push(add(pts.at(-1), mul(v, dt)));
       if (track.rotation) track.rotation.push(track.rotation.at(-1) + curve(e.angular, t, track.pick) / hz);
     }
-    const step = add(pts[idx + 1], mul(pts[idx], -1));
+    const a = pts[idx], b = pts[idx + 1];
+    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
     const fraction = age * hz - idx;
     const spin = track.rotation ? mix(track.rotation[idx], track.rotation[idx + 1], fraction) : age * (e.angular || 0);
-    return [add(pts[idx], mul(step, fraction)), mul(step, hz), spin];
+    return [[a[0] + dx * fraction, a[1] + dy * fraction, a[2] + dz * fraction], [dx * hz, dy * hz, dz * hz], spin];
   }
   const near = 0.3;
   const edge = ([x, y, z]) => [x, y * cos + z * sin, z * cos - y * sin];
@@ -445,10 +482,23 @@ const AtlasHitParticles = (() => {
     c.restore();
   }
   function place(v, opts, translate, widthScale = opts.width) {
-    const wide = [v[0] * widthScale, v[1], v[2]];
-    const rotated = opts.angle ? euler(wide, 0, 0, opts.angle) : wide;
-    const result = times(rotated, [opts.scale[0], opts.scale[1], 1]);
-    return translate ? add(result, opts.anchor) : result;
+    let x = v[0] * widthScale, y = v[1];
+    if (opts.angle) {
+      const cosine = Math.cos(opts.angle), sine = Math.sin(opts.angle);
+      [x, y] = [x * cosine - y * sine, x * sine + y * cosine];
+    }
+    x *= opts.scale[0];
+    y *= opts.scale[1];
+    return translate ? [x + opts.anchor[0], y + opts.anchor[1], v[2] + opts.anchor[2]] : [x, y, v[2]];
+  }
+  const emitterScales = new WeakMap();
+  function emitterScale(e) {
+    let scale = emitterScales.get(e);
+    if (!scale) {
+      scale = e.pose.reduce((s, part, i) => e.hierarchy || !i ? times(s, part[2]) : s, [1, 1, 1]);
+      emitterScales.set(e, scale);
+    }
+    return scale;
   }
   function paint(c, e, track, age, phase, opts, img, tile) {
     if (age < 0 || age >= track.life) return;
@@ -458,40 +508,29 @@ const AtlasHitParticles = (() => {
     const alpha = track.startColor[3] * (e.fade ? colorAt(e.fade.alpha, t, 1) : 1);
     if (alpha <= 0.002) return;
     const [p, velocity, rotation] = sample(e, track, age, beam);
-    const [nx, ny, start, animation, cycles] = e.sheet || [1, 1, 0, 0, 1];
+    const [nx, ny, , animation, cycles] = e.sheet || [1, 1, 0, 0, 1];
     const frame = Math.floor(
-      (curve(start, phase, track.framePick) + curve(animation, t, track.framePick) * cycles) * nx * ny + 1e-6
+      (track.frameStart + curve(animation, t, track.framePick) * cycles) * nx * ny + 1e-6
     );
     const index = ((frame % (nx * ny)) + nx * ny) % (nx * ny);
     const sw = (img.naturalWidth || img.width) / nx,
       sh = (img.naturalHeight || img.height) / ny;
     const rect = [(index % nx) * sw, Math.floor(index / nx) * sh, sw, sh];
-    const tint = track.startColor
-      .slice(0, 3)
-      .map((v, i) => Math.round(255 * v * (e.fade ? colorAt(e.fade.rgb, t, i + 1) : 1)) / 255);
-    const src = AtlasEffectSurface.active(c) ? { img, rect, color: tint } : tile(img, rect, tint);
-    const size = curve(e.size, phase, track.sizePick),
-      grow = curve(e.grow ?? 1, t, pick);
+    const tint = track.tint || (track.tint = [1, 1, 1]);
+    for (let i = 0; i < 3; i++)
+      tint[i] = Math.round(255 * track.startColor[i] * (e.fade ? colorAt(e.fade.rgb, t, i + 1) : 1)) / 255;
+    const gpu = AtlasEffectSurface.active(c);
+    const opacity = Math.min(1, alpha);
+    const src = gpu ? { img, rect, color: tint, opacity: e.additive ? -opacity : opacity } : tile(img, rect, tint);
+    const grow = curve(e.grow ?? 1, t, pick);
     const holdSheet = opts.holdBeam && e.name === 'aura';
-    const width = (holdSheet ? laneUnit : size) * grow;
-    const height = curve(e.height ?? e.size, phase, track.sizePick) * curve(e.growY ?? e.grow ?? 1, t, pick);
-    let xAxis = right,
-      yAxis = up;
-    const spin = curve(e.spin, phase, track.spinPick) + rotation;
-    if (e.mode === 2 || e.mode === 4) yAxis = forward;
-    else if (!e.local) yAxis = [0, cos, sin];
-    const tiltX = curve(e.tilt?.[0] ?? 0, phase, pick),
-      tiltY = curve(e.tilt?.[1] ?? 0, phase, pick);
-    function axis(axis) {
-      const [x, y, z] = euler(axis, tiltX, tiltY, spin);
-      const v = add(add(mul(xAxis, x), mul(yAxis, y)), [0, 0, z]);
-      if (e.mode === 0 && e.local) return pose(e, v);
-      const scale = e.pose.reduce((s, part, i) => (e.hierarchy || !i ? times(s, part[2]) : s), [1, 1, 1]);
-      return mul(v, axis === right ? scale[0] : scale[1]);
-    }
+    const width = (holdSheet ? laneUnit : track.size) * grow;
+    const height = track.height * (e.growY === undefined ? grow : curve(e.growY, t, pick));
     const pivot = beam ? [e.pivot[0], 0.5] : e.pivot;
-    c.globalAlpha = Math.min(1, alpha);
-    c.globalCompositeOperation = e.additive ? 'lighter' : 'source-over';
+    if (!gpu) {
+      c.globalAlpha = opacity;
+      c.globalCompositeOperation = e.additive ? 'lighter' : 'source-over';
+    }
     // Unity's horizontal billboard spans size / sqrt(2) on each ground axis.
     // The upright billboard spans the full particle size. The emitter position is
     // already in world units and must not be multiplied by either size factor.
@@ -511,18 +550,31 @@ const AtlasHitParticles = (() => {
       const normal = cross([0, -sin, cos], back);
       const crossSize = Math.hypot(...normal);
       if (crossSize < 1e-8) return;
-      const scale = e.hierarchy ? e.pose.reduce((s, part) => times(s, part[2]), [1, 1, 1]) : e.pose[0][2];
+      const scale = emitterScale(e);
       const dx = place(mul(back, height * scale[1] * e.stretch[0] + speed * e.stretch[1]), opts, false, widthScale);
       const dy = place(mul(normal, width * scale[0] / crossSize), opts, false, widthScale);
       quad(c, src, add(center, mul(dx, 0.5)), dx, dy, pivot);
       return;
     }
+    let axes = track.axes;
+    if (!axes) {
+      const spin = curve(e.spin, phase, track.spinPick) + rotation;
+      const tiltX = curve(e.tilt?.[0] ?? 0, phase, pick), tiltY = curve(e.tilt?.[1] ?? 0, phase, pick);
+      const ground = e.mode === 2 || e.mode === 4;
+      const scale = emitterScale(e);
+      axes = [right, up].map((axis, i) => {
+        const [x, y, z] = euler(axis, tiltX, tiltY, spin);
+        const vector = ground ? [x, 0, z + y] : e.local ? [x, y, z] : [x, cos * y, z + sin * y];
+        return e.mode === 0 && e.local ? pose(e, vector) : mul(vector, scale[i]);
+      });
+      if (!e.angular) track.axes = axes;
+    }
     quad(
       c,
       src,
       center,
-      place(mul(axis(right), width * factor), opts, false, widthScale),
-      place(mul(axis(up), height * factor), opts, false, widthScale),
+      place(mul(axes[0], width * factor), opts, false, widthScale),
+      place(mul(axes[1], height * factor), opts, false, widthScale),
       pivot
     );
   }
@@ -585,7 +637,10 @@ const AtlasHitParticles = (() => {
     quad,
     place,
     laneUnit,
-    begin: c => AtlasEffectSurface.begin(c, focal),
+    begin(c) {
+      particleFrame++;
+      return AtlasEffectSurface.begin(c, focal);
+    },
     end: AtlasEffectSurface.end,
     invalidate(image) {
       texels.delete(image);

@@ -455,7 +455,7 @@ const AtlasScene = (() => {
   }
   // noteline.shader keeps the unpressed alpha while interpolating only the two RGB bands.
   const holdTextures = new WeakMap();
-  function holdBand(img, rect, critical, pressed) {
+  function holdBand(img, rect, critical, pressed, mesh) {
     let cache = holdTextures.get(img);
     if (!cache) holdTextures.set(img, (cache = new Map()));
     const id = [...rect, critical].join(',');
@@ -477,6 +477,20 @@ const AtlasScene = (() => {
       cache.set(id, band);
     }
     const mix = Math.round(pressed * 255);
+    if (mesh) {
+      if (!band.sheet) {
+        // Blend both RGB bands on the GPU with the unpressed alpha, as in noteline.shader.
+        const sheet = document.createElement('canvas');
+        sheet.width = band.base.width;
+        sheet.height = band.base.height * 2;
+        const g = sheet.getContext('2d');
+        for (let i = 3; i < band.active.data.length; i += 4) band.active.data[i] = band.base.data[i];
+        g.putImageData(band.base, 0, 0);
+        g.putImageData(band.active, 0, band.base.height);
+        band.sheet = sheet;
+      }
+      return band.sheet;
+    }
     if (band.mix !== mix) {
       const a = band.base.data,
         b = band.active.data,
@@ -494,7 +508,15 @@ const AtlasScene = (() => {
   function laneProgress(lineType, f) {
     return lineType === 2 ? f * f : lineType === 1 ? 1 - (1 - f) ** 2 : f;
   }
-  function body(c, n, now, span) {
+  const solidBand = document.createElement('canvas');
+  solidBand.width = 1;
+  solidBand.height = 2;
+  const solidContext = solidBand.getContext('2d');
+  solidContext.fillStyle = '#fff';
+  solidContext.fillRect(0, 0, 1, 2);
+  const white = [1, 1, 1, 1], guideGreen = [97/255, 223/255, 195/255, 129/255],
+    guideGold = [249/255, 211/255, 118/255, 156/255];
+  function body(c, n, now, span, mesh) {
     const key = n.kind === 'guide' ? 'notes.line.guide' : 'notes.line.long',
       v = slots.get(key),
       img = image(v?.file);
@@ -523,16 +545,42 @@ const AtlasScene = (() => {
     const elapsed = now - owner.start;
     const pressed = !guide && elapsed > 0 && (n.hold?.active ?? true)
       ? 0.5 - 0.5 * Math.cos(elapsed * Math.PI / 250) : 0;
-    const band = img && !guide ? holdBand(img, rect, owner.critical, pressed) : null;
+    const band = img && !guide ? holdBand(img, rect, owner.critical, pressed, mesh) : null;
     const steps = Math.max(1, Math.ceil((100 * (end - start)) / (n.end - n.start)));
+    const tint = band ? white : n.critical ? guideGold : guideGreen;
+    const edgeScale = 0.4 * ppu * (v?.scale?.[0] ?? 1);
+    const mix = Math.round(pressed * 255) / 255;
     const matrix = c.getTransform();
-    c.save();
-    c.resetTransform();
-    if (!band) c.fillStyle = n.critical ? '#f9d3769c' : '#61dfc381';
+    if (!mesh) {
+      c.save();
+      c.resetTransform();
+      if (!band) c.fillStyle = n.critical ? '#f9d3769c' : '#61dfc381';
+    }
     let prev = sample(start);
     for (let i = 1; i <= steps; i++) {
-      const cur = sample(i === steps ? end : start + ((end - start) * i) / steps);
+      const cur = sample(i === steps ? end : start + (end - start) * i / steps);
       if (cur.p <= 0) break;
+      if (mesh) {
+        // Leave a subpixel margin for the GPU's edge rounding at row centers.
+        const y0 = prev.y * matrix.d + matrix.f, y1 = cur.y * matrix.d + matrix.f;
+        const first = Math.max(0, Math.ceil(Math.min(y0, y1) - 0.51));
+        const last = Math.min(c.canvas.height - 1, Math.floor(Math.max(y0, y1) - 0.49));
+        if (matrix.b === 0 && first > last) {
+          prev = cur;
+          continue;
+        }
+        const l0 = prev.x - prev.w / 2, r0 = prev.x + prev.w / 2;
+        const l1 = cur.x - cur.w / 2, r1 = cur.x + cur.w / 2;
+        if (band) {
+          AtlasEffectSurface.holdStrip(band, mix, tint, prev, cur,
+            l0 - prev.p * edgeScale, l0, l1 - cur.p * edgeScale, l1, 0, 0.125);
+          AtlasEffectSurface.holdStrip(band, mix, tint, prev, cur, l0, r0, l1, r1, 0.125, 0.875);
+          AtlasEffectSurface.holdStrip(band, mix, tint, prev, cur,
+            r0, r0 + prev.p * edgeScale, r1, r1 + cur.p * edgeScale, 0.875, 1);
+        } else AtlasEffectSurface.holdStrip(solidBand, 0, tint, prev, cur, l0, r0, l1, r1, 0, 1);
+        prev = cur;
+        continue;
+      }
       // Each shared cross section belongs to just one span, including at fractional canvas scales.
       const first = Math.max(0, Math.round(matrix.d * Math.min(prev.y, cur.y) + matrix.f));
       const last = Math.min(c.canvas.height, Math.round(matrix.d * Math.max(prev.y, cur.y) + matrix.f));
@@ -562,9 +610,37 @@ const AtlasScene = (() => {
       }
       prev = cur;
     }
-    c.restore();
+    if (!mesh) c.restore();
   }
   const noteTextures = new WeakMap();
+  const projectedHeads = new WeakMap();
+  function drawProjectedHead(c, texture, x, top, w, h, qTop, qBottom) {
+    // q changes linearly down the note. Bake its width change in reference pixels;
+    // the remaining motion of its center is an affine shear at any lane and depth.
+    const maxQ = Math.max(qTop, qBottom);
+    if (Math.min(qTop, qBottom) <= 0 || w <= 0 || h <= 0 || maxQ * texture.width > 4096) return false;
+    let cached = projectedHeads.get(texture);
+    if (!cached || cached.qTop !== qTop || cached.qBottom !== qBottom) {
+      const sheet = document.createElement('canvas');
+      sheet.width = Math.ceil(texture.width * maxQ) + 2;
+      sheet.height = texture.height;
+      const g = sheet.getContext('2d');
+      for (let row = 0; row < sheet.height; row++) {
+        const q = qTop + (qBottom - qTop) * (row + 0.5) / sheet.height;
+        const width = texture.width * q;
+        g.drawImage(texture, 0, row, texture.width, 1, (sheet.width - width) / 2, row, width, 1);
+      }
+      cached = { qTop, qBottom, sheet };
+      projectedHeads.set(texture, cached);
+    }
+    const sheet = cached.sheet;
+    c.save();
+    c.transform(w / texture.width, 0, x * (qBottom - qTop) / sheet.height,
+      h / sheet.height, mid + x * qTop, top);
+    c.drawImage(sheet, -sheet.width / 2, 0);
+    c.restore();
+    return true;
+  }
   function noteHead(c, key, x, y, width, p) {
     const v = slots.get(key),
       img = image(v?.file);
@@ -602,8 +678,18 @@ const AtlasScene = (() => {
       cy = y - (v.position?.[1] || 0) * laneWidth * p;
     const dx = cx - mid - size[0] * sx * pivot[0],
       top = cy - size[1] * sy * (1 - pivot[1]);
-    // note-slide.shader interpolates u*q and divides by q in the fragment shader.
-    // Sample once per physical scanline so adjacent bands never blend twice or leave a gap.
+    const qSpan = nominalHeight * sy / (ppu * 8.42);
+    const qTop = 1 - (1 - pivot[1]) * qSpan - (v.position?.[1] || 0) * 1.19 / 8.42;
+    if (!drawProjectedHead(c, texture, dx + size[0] * sx / 2, top,
+      size[0] * sx, size[1] * sy, qTop, qTop + qSpan)) {
+      drawHeadRows(c, texture, size, sx, sy, pivot, v, dx, top);
+    }
+    recordHit(c, key, cx - size[0] * sx * pivot[0], top, size[0] * sx, size[1] * sy,
+      v.position || [0, 0], laneWidth * p);
+    return true;
+  }
+  // Unusually large or near-plane-crossing custom sprites retain the exact scanline path.
+  function drawHeadRows(c, texture, size, sx, sy, pivot, v, dx, top) {
     const matrix = c.getTransform();
     const deviceTop = matrix.d * top + matrix.f,
       height = matrix.d * size[1] * sy;
@@ -613,7 +699,7 @@ const AtlasScene = (() => {
       last = Math.min(c.canvas.height, Math.round(deviceTop + height));
     for (let row = first; row < last; row++) {
       const f = Math.max(0, Math.min(1, (row + 0.5 - deviceTop) / height));
-      const ly = ((1 - pivot[1] - f) * nominalHeight * sy) / ppu + (v.position?.[1] || 0) * 1.19;
+      const ly = ((1 - pivot[1] - f) * texture.height * sy) / ppu + (v.position?.[1] || 0) * 1.19;
       const q = Math.max(0.0001, 1 - ly / 8.42);
       const sh = Math.min(186, 186 / height),
         srcY = Math.max(0, Math.min(186 - sh, f * 186 - sh / 2));
@@ -630,17 +716,6 @@ const AtlasScene = (() => {
       );
     }
     c.restore();
-    recordHit(
-      c,
-      key,
-      cx - size[0] * sx * pivot[0],
-      top,
-      size[0] * sx,
-      size[1] * sy,
-      v.position || [0, 0],
-      laneWidth * p
-    );
-    return true;
   }
   function head(c, n, now, span) {
     const { x, y, w, unit, p } = notePos(n, n.start, now, span, n.lane, n.width),
@@ -1279,9 +1354,14 @@ const AtlasScene = (() => {
       // NoteLineView emits each complete bar into the mesh in registration order.
       bodies.sort((a, b) => (a.hold?.start ?? a.start) - (b.hold?.start ?? b.start)
         || (a.hold?.id ?? 0) - (b.hold?.id ?? 0) || a.start - b.start);
-      for (const n of bodies) {
-        body(c, n, now, span);
-        if (n.start <= now && (n.hold ? n.hold.active : !n.hidden && n.kind !== 'guide')) sustaining.push(n);
+      const mesh = bodies.length > 0 && AtlasEffectSurface.beginHolds(c);
+      try {
+        for (const n of bodies) {
+          body(c, n, now, span, mesh);
+          if (n.start <= now && (n.hold ? n.hold.active : !n.hidden && n.kind !== 'guide')) sustaining.push(n);
+        }
+      } finally {
+        if (mesh) AtlasEffectSurface.endHolds(c);
       }
       const previousStrips = c.globalAlpha === 1 && c.globalCompositeOperation === 'source-over' ? [] : null;
       for (let j = 0; j < visible.length;) {
