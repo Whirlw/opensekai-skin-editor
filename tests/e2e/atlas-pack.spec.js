@@ -722,6 +722,127 @@ test('持续特效跨谱面连接点保持发射时钟，滑键闪光使用谱�
   expect(actual).toContainEqual([false, 0.06, 3, -Math.PI / 12, 7.5]);
 });
 
+test('隐藏长按段延续光束，图集 UV、宽滑键和重播随机遵循原版', async ({ page }) => {
+  await page.goto('/');
+  await page.click('#startupUseDefaultSkinBtn');
+  const notes = [
+    { id: 10, ticks: 480, category: 7, laneStart: 1, laneEnd: 2, type: 1, nextConnectionId: 11 },
+    { id: 11, ticks: 720, category: 13, laneStart: 3, laneEnd: 4, nextConnectionId: 12 },
+    { id: 12, ticks: 960, category: 5, laneStart: 5, laneEnd: 6, nextConnectionId: -1 },
+    { id: 13, ticks: 1440, category: 3, laneStart: 0, laneEnd: 11, nextConnectionId: -1 }
+  ];
+  await page.setInputFiles('#atlasChartInput', {
+    name: 'bursts.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ NoteList: notes }))
+  });
+  await expect(page.locator('#status')).toContainText('bursts.json');
+  await page.waitForFunction(() => AtlasScene.image('builtin:tex_note_common_all_v2.png')?.naturalWidth);
+  const measured = await page.evaluate(() => {
+    const c = document.createElement('canvas'), ctx = c.getContext('2d');
+    const emit = AtlasHitParticles.emit, draw = AtlasEffectSurface.draw;
+    const set = atlasParticleSets[0];
+    const flare = set['hitFx.flick.flash'].find(e => e.name === 'flare_01');
+    const sheet = set['hitFx.long.hold.aura'].find(e => e.name === 'aura');
+    const opts = AtlasHitParticles.options(6);
+    const atlas = AtlasScene.image('builtin:tex_note_common_all_v2.png');
+    let quad;
+    const holds = [], seeds = [];
+    try {
+      AtlasEffectSurface.draw = (_ctx, src, _pos, dx) => {
+        quad = { width: Math.hypot(...dx), rect: src.rect };
+        return true;
+      };
+      function inspect(layer, width, age = 0.125) {
+        quad = null;
+        opts.width = width;
+        emit(ctx, layer, age, opts, atlas, (img, rect) => ({ img, rect }), 4);
+        return quad;
+      }
+      const narrow = inspect(flare, 1), wide = inspect(flare, 12), uv = inspect(sheet, 1, 0.375).rect;
+      const colors = [];
+      const sparkle = set['hitFx.long.aura'].find(e => e.name === 'Particle');
+      emit(ctx, sparkle, 0.06, opts, atlas, (img, rect, tint) => {
+        colors.push(tint);
+        return { img, rect };
+      }, 4);
+      AtlasHitParticles.emit = (_ctx, layer, age, options, image, tile, seed) => {
+        if (options.holdBeam && layer.name === 'aura') holds.push([age, options.lane, options.width]);
+        if (layer === flare) seeds.push(seed);
+      };
+      const frame = ms => AtlasScene.draw(ctx, c.width, c.height, ms);
+      frame(875);
+      const active = holds.length;
+      frame(1100);
+      const afterTail = holds.length;
+      // A seek samples a burst. Crossing the same note on another run rerolls it.
+      isPlaying = true;
+      frame(1490); frame(1560); frame(1570);
+      isPlaying = false;
+      frame(1560); frame(1490);
+      isPlaying = true;
+      frame(1490); frame(1560);
+      return { active, afterTail, hold: holds[0], seeds, colors, narrow, wide, uv, size: atlas.naturalWidth };
+    } finally {
+      isPlaying = false;
+      AtlasHitParticles.emit = emit;
+      AtlasEffectSurface.draw = draw;
+    }
+  });
+  expect(measured.active).toBe(1);
+  expect(measured.afterTail).toBe(1);
+  expect(measured.hold).toEqual([0.375, 5, 2]);
+  expect(new Set(measured.colors.map(rgb => rgb.join(','))).size).toBeGreaterThan(1);
+  expect(measured.colors.every(([r, g, b]) => g > r && g > b)).toBe(true);
+  expect(measured.uv[0] / measured.size).toBe(1 / 32);
+  expect(measured.uv[1] / measured.size).toBe(2 / 8);
+  expect(measured.narrow.width).toBeGreaterThan(0);
+  expect(measured.wide.width).toBeCloseTo(measured.narrow.width, 5);
+  expect(measured.seeds).toHaveLength(4);
+  expect(new Set(measured.seeds.slice(0, 3)).size).toBe(1);
+  expect(measured.seeds[3]).not.toBe(measured.seeds[0]);
+});
+
+test('长按星点按原版速度衰减，预热光束及时出现，滑键按等分圆弧发射', async ({ page }) => {
+  await page.goto('/');
+  const sample = await page.evaluate(() => {
+    const ctx = document.createElement('canvas').getContext('2d');
+    const draw = AtlasEffectSurface.draw, profiles = atlasParticleSets[0];
+    const opts = AtlasHitParticles.options(6);
+    const cos = Math.cos(27.1 * Math.PI / 180), sin = Math.sin(27.1 * Math.PI / 180);
+    let points;
+    try {
+      AtlasEffectSurface.draw = (_ctx, _texture, origin, dx, dy) => {
+        const [x, y, z] = origin.map((v, i) => v + (dx[i] + dy[i]) / 2);
+        points.push([x, y * cos - z * sin + 5.32, y * sin + z * cos - 5.86]);
+        return true;
+      };
+      function centers(layer, age) {
+        points = [];
+        AtlasHitParticles.emit(ctx, layer, age, opts, ctx.canvas, () => ({}), 123);
+        return points;
+      }
+      const spark = { ...profiles['hitFx.long.aura'].find(p => p.name === 'Particle'), fade: null };
+      const heights = [0, 1, 2, 3].map(frame => centers(spark, frame / 60)[0][1]);
+      const speeds = heights.slice(1).map((v, i) => (v - heights[i]) * 60);
+      const beam = profiles['hitFx.long.hold.aura'].find(p => p.name === 'aura');
+      const active = centers(beam, 0.125).length;
+      const water = profiles['hitFx.critical.flick.flash'].find(p => p.name === 'Water_Particle_02');
+      const positions = centers({ ...water, fade: null }, water.delay + water.bursts[0][0]);
+      const orbit = {
+        ...spark, pose: [], shape: { ...spark.shape, pos: [1, 0, 0], scale: [0, 0, 0] },
+        speed: 0, velocity: [0, 1, 0], force: null, clamp: null, orbital: [0, 1, 0], speedModifier: 1.75
+      };
+      const orbitPoint = centers(orbit, 1 / 60)[0];
+      return { active, speeds, orbitPoint, angles: positions.map(([x, , z]) => Math.atan2(-z, x) * 180 / Math.PI) };
+    } finally { AtlasEffectSurface.draw = draw; }
+  });
+  // Unity GetParticles, sampled at 60 Hz on the long aura and critical flick flash prefabs.
+  for (const [i, v] of [5.1841, 3.9017, 2.9966].entries()) expect(sample.speeds[i]).toBeCloseTo(v, 2);
+  for (const [i, v] of [0.999575, 0.029167, -0.029163].entries()) expect(sample.orbitPoint[i]).toBeCloseTo(v, 5);
+  expect(sample.active).toBeGreaterThan(0);
+  expect(sample.angles).toHaveLength(15);
+  for (const [i, angle] of sample.angles.entries()) expect((angle - i * 24 + 540) % 360 - 180).toBeCloseTo(0, 3);
+});
+
 test('相邻半透明特效贯穿斜面和近裁剪面时连续采样当前图块', async ({ page }) => {
   await page.goto('/');
   const metrics = await page.evaluate(() => {
@@ -796,7 +917,7 @@ test('相邻半透明特效贯穿斜面和近裁剪面时连续采样当前图�
   }
 });
 
-test('跨轨地面闪光在轨道交界处只绘制一次，并止于判定线', async ({ page }) => {
+test('原版地面闪光的边缘跨过轨道交界和判定线', async ({ page }) => {
   await page.goto('/');
   const samples = await page.evaluate(() => {
     const sheet = document.createElement('canvas');
@@ -849,10 +970,12 @@ test('跨轨地面闪光在轨道交界处只绘制一次，并止于判定线',
     return measurements;
   });
   expect(samples.length).toBeGreaterThanOrEqual(4);
-  for (const [min, max, ...outside] of samples) {
+  for (const [min, max, left, right, front] of samples) {
+    // Unity BakeMesh gives a 0.896-unit strip on 0.84-unit lane spacing.
+    // The overlapping strip composites twice, and its front edge extends below z=0.
     expect(min).toBeGreaterThan(10);
-    expect(max - min).toBeLessThanOrEqual(2);
-    expect(outside).toEqual([0, 0, 0]);
+    expect(max).toBeCloseTo(255 - (255 - min) ** 2 / 255, 0);
+    expect([left, right, front]).toEqual([0, 0, min]);
   }
 });
 
@@ -1058,7 +1181,6 @@ test('结算场景独立播放，切回打歌不会补发结算期间的打击',
       input.dispatchEvent(new Event('change'));
     };
     let bursts = 0,
-      holds = 0,
       clears = 0;
     const cues = [];
     const audioMethods = { ...AtlasLiveAudio },
@@ -1070,9 +1192,10 @@ test('结算场景独立播放，切回打歌不会补发结算期间的打击',
         bursts++;
       };
       AtlasLiveAudio.one = key => cues.push(key);
-      AtlasLiveAudio.loop = notes => {
-        holds += notes.length;
-      };
+      // The scheduler owns live cues. Drawing another frame must never replay them.
+      const plan = AtlasScene.audioScore().cues;
+      const hold = plan.some(cue => cue.start === 0 && cue.end === 1 && cue.key === 'audio.long');
+      const tap = plan.some(cue => cue.start === 0.1 && cue.key === 'audio.perfect');
       AtlasLiveAudio.clear = () => {
         clears++;
         audioMethods.clear();
@@ -1080,9 +1203,9 @@ test('结算场景独立播放，切回打歌不会补发结算期间的打击',
       isPlaying = true;
       draw(50);
       draw(110);
-      const live = [bursts > 0, holds > 0, ...cues];
+      const live = [bursts > 0, hold, tap, ...cues];
       mode('result');
-      bursts = holds = 0;
+      bursts = 0;
       cues.length = 0;
       draw(160);
       draw(210);
@@ -1095,11 +1218,11 @@ test('结算场景独立播放，切回打歌不会补发结算期间的打击',
       draw(210);
       const sameBackdrop = frame === c.toDataURL();
       draw(1460);
-      const preview = [bursts, holds, ...cues];
+      const preview = [bursts, ...cues];
       cues.length = 0;
       mode('live');
       draw(285);
-      const resumed = [bursts > 0, holds > 0, ...cues];
+      const resumed = [bursts > 0, ...cues];
       draw(305);
       draw(1980);
       draw(2000);
@@ -1113,12 +1236,12 @@ test('结算场景独立播放，切回打歌不会补发结算期间的打击',
       mode('live');
     }
   });
-  expect(actual.live).toEqual([true, true, 'audio.perfect']);
-  expect(actual.preview).toEqual([0, 0, 'audio.clear']);
+  expect(actual.live).toEqual([true, true, true]);
+  expect(actual.preview).toEqual([0, 'audio.clear']);
   expect(actual.sameBackdrop).toBe(true);
-  expect(actual.resumed).toEqual([true, true]);
+  expect(actual.resumed).toEqual([true]);
   expect(actual.clears).toBeGreaterThanOrEqual(2);
-  expect(actual.cues).toEqual(['audio.perfect']);
+  expect(actual.cues).toEqual([]);
 });
 
 test('歌曲和结算分别归零，结算单次淡出并保持黑屏', async ({ page }) => {
@@ -1250,7 +1373,10 @@ test('两套点击模板的判定框宽度与轨道对齐，资源包缩放围�
     return out;
   });
   for (const [scale, left, right] of bounds) {
-    expect(Math.abs(right - left + 1 - 64 * scale)).toBeLessThanOrEqual(3);
+    const angle = 27.1 * Math.PI / 180, focal = 270 / Math.tan(25 * Math.PI / 180);
+    const depth = 5.32 / (Math.sin(angle) + Math.cos(angle) * (429.5 - 270) / focal);
+    const footprint = 1.8 * Math.SQRT1_2 * (88.26 / 128) * focal / depth;
+    expect(Math.abs(right - left + 1 - footprint * scale)).toBeLessThanOrEqual(2);
     expect(Math.abs((right + left) / 2 - 480)).toBeLessThan(2);
   }
 });
@@ -1398,17 +1524,27 @@ test('双押连接线按原版着色器同时混合 RGB 和 Alpha', async ({ pag
     const rgba = tex.createImageData(1, 1);
     rgba.data.set([255, 255, 255, 128]);
     tex.putImageData(rgba, 0, 0);
-    AtlasSpriteRaster.pairStrip(ctx, line, [0, 0, 1, 1], { x: 1, y: 3, h: 4 }, { x: 7, y: 3, h: 4 });
-    return [
-      [0, 0],
-      [4, 3],
-      [7, 3]
-    ].map(([x, y]) => [...ctx.getImageData(x, y, 1, 1).data]);
+    // The first line lies over an opaque stage. A second chord overlaps it.
+    const previousStrips = [];
+    const read = ctx.getImageData.bind(ctx);
+    let reads = 0;
+    ctx.getImageData = (...args) => { reads++; return read(...args); };
+    const strip = (x0, x1) => AtlasSpriteRaster.pairStrip(ctx, line, [0, 0, 1, 1],
+      { x: x0, y: 3, h: 4 }, { x: x1, y: 3, h: 4 }, previousStrips);
+    strip(1, 7);
+    strip(2, 4);
+    return {
+      reads,
+      rgba: [[0, 0], [4, 3], [7, 3], [3, 3]].map(([x, y]) => [...read(x, y, 1, 1).data])
+    };
   });
-  expect(pixels[0]).toEqual([0, 0, 0, 255]);
-  expect(pixels[2]).toEqual(pixels[0]);
-  expect(pixels[1][3]).toBe(191);
-  expect(Math.abs(pixels[1][0] - 128)).toBeLessThanOrEqual(1);
+  expect(pixels.reads).toBe(0);
+  expect(pixels.rgba[3][3]).toBe(159);
+  expect(Math.abs(pixels.rgba[3][0] - 192)).toBeLessThanOrEqual(2);
+  expect(pixels.rgba[0]).toEqual([0, 0, 0, 255]);
+  expect(pixels.rgba[2]).toEqual(pixels.rgba[0]);
+  expect(pixels.rgba[1][3]).toBe(191);
+  expect(Math.abs(pixels.rgba[1][0] - 128)).toBeLessThanOrEqual(1);
 });
 
 test('实机定帧任务传递当前预设、编辑后的素材和原始曲包', async ({ page }) => {
@@ -1633,7 +1769,7 @@ test('滑键按预制体宽度选图，箭头贴图和移动方向分别变换',
   await expect(page.locator('#startupActions')).toBeHidden();
   const samples = [];
   for (const critical of [0, 1])
-    for (const width of [1, 2, 3, 4, 5, 6, 8])
+    for (const width of [1, 2, 2.5, 3, 3.5, 4, 5, 6, 8])
       for (let direction = 0; direction < 6; direction++)
         samples.push({ id: samples.length, ticks: (samples.length + 1) * 3840, laneStart: 2,
           laneEnd: 1 + width, category: direction % 2 ? 8 : 3, type: critical, direction });
@@ -1657,7 +1793,7 @@ test('滑键按预制体宽度选图，箭头贴图和移动方向分别变换',
       const m = this.getTransform();
       const pivot = m.transformPoint({ x: dx + dw / 2, y: dy + dh });
       call = { key: ref[0].split('arrow_')[1], linear: [m.a, m.b, m.c, m.d].map(v => Math.round(4 * v * 100)),
-        x: pivot.x * 4, y: pivot.y * 4 };
+        x: pivot.x * 4, y: pivot.y * 4, height: h, alpha: this.globalAlpha };
     };
     return currentBeatmap.atlasNotes.map(n => {
       call = null;
@@ -1670,14 +1806,93 @@ test('滑键按预制体宽度选图，箭头贴图和移动方向分别变换',
   for (const [i, note] of samples.entries()) {
     const width = note.laneEnd - note.laneStart + 1;
     const dir = note.direction, slant = dir % 3 !== 0, down = dir >= 3;
-    const slot = slant && width === 4 && !note.type ? 3 : Math.min(width, 6);
+    const slot = width === 2.5 ? 2 : width === 3.5 ? 4 : Math.min(width, 6);
     expect(rows[i]?.key).toBe((note.type ? 'crtcl_' : '') + '0' + slot + (slant ? '_diagonal' : ''));
     expect(rows[i].linear.map(v => v || 0)).toEqual([[2, 5].includes(dir) ? -100 : 100, 0, 0, down ? -100 : 100]);
     const x = 960 + (2 + width / 2 - 6) * 1.19 * 108 * p;
     const y = 540 - 5.46 * 108 + 8.42 * 108 * p;
-    expect(rows[i].x).toBeCloseTo(x + (slant ? ([1, 4].includes(dir) ? -0.5 : 0.5) * travel : 0), 4);
-    expect(rows[i].y).toBeCloseTo(y + (down ? 1 : -1) * travel * (slant ? Math.sqrt(3) / 2 : 1), 4);
+    if (down) {
+      const distance = 108 * 0.25 * p;
+      expect(rows[i].x).toBeCloseTo(x + (dir === 4 ? 1 : dir === 5 ? -1 : 0) * distance, 4);
+      expect(rows[i].y).toBeCloseTo(y - 2 * distance - rows[i].height * p, 4);
+      expect(rows[i].alpha).toBeCloseTo(1 - 0.75 ** 3);
+    } else {
+      expect(rows[i].x).toBeCloseTo(x + (dir === 1 ? -0.5 : dir === 2 ? 0.5 : 0) * travel, 4);
+      expect(rows[i].y).toBeCloseTo(y - travel * (slant ? Math.sqrt(3) / 2 : 1), 4);
+    }
   }
+});
+
+test('下滑专图覆盖同宽斜箭头，撤销后恢复翻转，导出再导入保留选图', async ({ page }) => {
+  await page.goto('/');
+  const base = 'notes.notes_flick_arrow_04_diagonal';
+  const down = base + '_down';
+  const sheet = await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = 2;
+    c.height = 1;
+    c.getContext('2d').fillRect(0, 0, 2, 1);
+    return c.toDataURL().split(',')[1];
+  });
+  const zip = new JSZip();
+  zip.file('arrows.png', sheet, { base64: true });
+  zip.file('pack.json', JSON.stringify({ schemaVersion: 1, packId: 'test.arrows', version: '1',
+    groups: [{ category: 'notes', id: 'keys', slots: { [base]: { file: 'arrows.png', rect: [0, 0, 1, 1] } } }] }));
+  await page.setInputFiles('#zipInput', { name: 'keys.zip', mimeType: 'application/zip',
+    buffer: await zip.generateAsync({ type: 'nodebuffer' }) });
+  await expect(page.locator('#packTitle')).toHaveText('test.arrows');
+  const chart = { name: 'flicks.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
+    NoteList: [4, 5].map((direction, i) => ({ id: i, ticks: (i + 1) * 3840, category: 3,
+      laneStart: 2, laneEnd: 5, direction }))
+  })) };
+  await page.setInputFiles('#atlasChartInput', chart);
+  await expect(page.locator('#status')).toContainText(chart.name);
+  async function checkPreview(dedicated) {
+    await page.waitForFunction(() => AtlasScene.image('arrows.png')?.naturalWidth === 2);
+    const markers = await page.evaluate(() => {
+      const c = document.createElement('canvas').getContext('2d');
+      c.canvas.width = 480;
+      c.canvas.height = 270;
+      const calls = [];
+      c.drawImage = function (image, sx, sy, sw, sh, x, y, w, h) {
+        if (image !== AtlasScene.image('arrows.png')) return;
+        const m = this.getTransform();
+        calls.push([sw, Math.sign(m.a), Math.sign(m.d), -y / h]);
+      };
+      for (const n of currentBeatmap.atlasNotes) AtlasScene.draw(c, 480, 270, n.start - 125);
+      return calls;
+    });
+    expect(markers).toEqual([1, -1].map(sign => [dedicated ? 2 : 1, sign, dedicated ? 1 : -1, 1]));
+  }
+  await checkPreview(false);
+  await settings(page);
+  await page.click('#addSlot');
+  const picker = page.getByLabel('槽位 ID');
+  await expect(picker.locator('option[value$="_down"]')).toHaveCount(24);
+  await picker.selectOption(down);
+  await apply(page);
+  await expect(page.locator('#properties')).toContainText(down);
+  await checkPreview(true);
+  await panel(page, 'pack');
+  await page.click('#canvasUndoBtn');
+  await checkPreview(false);
+  await page.click('#canvasRedoBtn');
+  await checkPreview(true);
+  await page.click('#fileMenuBtn');
+  await page.getByText('为旧版 Atlas 导出兼容包', { exact: true }).click();
+  await expect(page.locator('#status')).toContainText('旧版 Atlas 不支持槽位');
+  const pending = page.waitForEvent('download');
+  await page.click('#exportSkinBtn');
+  const file = await (await pending).path();
+  const output = await JSZip.loadAsync(await fs.readFile(file));
+  expect(JSON.parse(await output.file('pack.json').async('text')).groups[0].slots).toEqual({
+    [base]: { file: 'arrows.png', rect: [0, 0, 1, 1] }, [down]: { file: 'arrows.png' }
+  });
+  await page.setInputFiles('#zipInput', { name: 'edited.zip', mimeType: 'application/zip', buffer: await fs.readFile(file) });
+  await expect(page.locator('#status')).toContainText('已导入 edited.zip');
+  await page.setInputFiles('#atlasChartInput', chart);
+  await expect(page.locator('#status')).toContainText(chart.name);
+  await checkPreview(true);
 });
 
 test('长谱面前后跳转只投影当前音符，无伴奏使用播放时钟', async ({ page }) => {
@@ -1731,4 +1946,77 @@ test('音符显示窗口按自身速度跨越停速和反向流速', async ({ pa
   expect(leads.slice(0, 4)).toEqual([1400, 1400, 1000, 0]);
   // A short stretch after a ten-second stop can still be visible from before it.
   expect(leads[4]).toBeGreaterThanOrEqual(10500);
+});
+
+test('弯折变宽的长条在连接点连续采样，边带和引导线只混合一次', async ({ page }) => {
+  await page.goto('/');
+  const png = await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = 32;
+    c.height = 256;
+    const g = c.getContext('2d');
+    for (let y = 0; y < c.height; y++) {
+      g.fillStyle = `rgba(${32 + 3 * (y % 64)},0,255,0.5)`;
+      g.fillRect(0, y, c.width, 1);
+    }
+    return c.toDataURL().split(',')[1];
+  });
+  const zip = new JSZip();
+  zip.file('line.png', png, { base64: true });
+  zip.file('pack.json', JSON.stringify({
+    schemaVersion: 1, packId: 'test.hold-seams', version: '1',
+    groups: [{ id: 'notes', category: 'notes', slots: { 'notes.line.long': { file: 'line.png' } } }]
+  }));
+  await page.setInputFiles('#zipInput', {
+    name: 'line.zip', mimeType: 'application/zip', buffer: await zip.generateAsync({ type: 'nodebuffer' })
+  });
+  await expect(page.locator('#packTitle')).toHaveText('test.hold-seams');
+  const notes = [
+    [1, 288, 8, 8, 1, 2], [2, 720, 6, 9, 13, 3], [3, 1152, 10, 11, 3, -1],
+    [4, 288, 3, 4, 9, 5], [5, 720, 1, 2, 11, 6], [6, 1152, 4, 4, 10, -1]
+  ].map(([id, ticks, laneStart, laneEnd, category, nextConnectionId]) =>
+    ({ id, ticks, laneStart, laneEnd, category, nextConnectionId, noteLineType: id % 2 + 1 }));
+  await page.setInputFiles('#atlasChartInput', {
+    name: 'joins.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ NoteList: notes }))
+  });
+  await expect(page.locator('#status')).toContainText('joins.json');
+  await page.waitForFunction(() => AtlasScene.image('line.png')?.naturalWidth);
+  const errors = await page.evaluate(() => {
+    const errors = { texture: 0, borders: 0, guide: 0 };
+    const span = 1000 * (0.35 + 3.65 * (1 - (scrollSpeed - 1) / 11) ** 1.31);
+    for (const [w, h] of [[854, 480], [1024, 768], [1600, 900]]) {
+      const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      g.canvas.width = w;
+      g.canvas.height = h;
+      const scale = Math.min(w / 1920, h / 1080);
+      AtlasScene.draw(g, w, h, -10000);
+      const base = g.getImageData(0, 0, w, h).data;
+      for (const now of [95, 186, 239, 380]) {
+        AtlasScene.draw(g, w, h, now);
+        const active = g.getImageData(0, 0, w, h).data;
+        const p = 1.06 ** (-45 * (750 - now) / span);
+        const y = h / 2 + (-5.46 + 8.42 * p) * 108 * scale;
+        const lane = 1.19 * 108 * p * scale;
+        function check(key, x, row, color, alpha) {
+          const i = (row * w + Math.floor(x)) * 4;
+          for (let k = 0; k < 3; k++) {
+            const expected = base[i + k] * (1 - alpha) + color[k] * alpha;
+            errors[key] = Math.max(errors[key], Math.abs(active[i + k] - expected));
+          }
+        }
+        const center = w / 2 + 2 * lane, half = 2 * lane - 5.4 * p * scale;
+        for (let row = Math.floor(y) - 2; row <= Math.floor(y) + 2; row++) {
+          check('texture', center, row, [127, 0, 255], 0.5);
+          for (const edge of [center - half, center + half]) {
+            for (let dx = -2; dx <= 2; dx++) check('borders', edge + dx, row, [127, 0, 255], 0.5);
+          }
+          check('guide', w / 2 - 4 * lane, row, [97, 223, 195], 129 / 255);
+        }
+      }
+    }
+    return errors;
+  });
+  expect(errors.texture).toBeLessThan(5);
+  expect(errors.borders).toBeLessThan(5);
+  expect(errors.guide).toBeLessThan(3);
 });

@@ -11,6 +11,12 @@ const atlasCategories = Object.freeze({
   background: '背景'
 });
 
+const atlasFlickArrowSlots = ['', 'crtcl_'].flatMap(weight =>
+  ['', '_diagonal', '_down', '_diagonal_down'].flatMap(direction =>
+    Array.from({ length: 6 }, (_, i) => 'notes_flick_arrow_' + weight + '0' + (i + 1) + direction)
+  )
+);
+
 const atlasSlots = new Map(
   Object.entries({
     audio: `
@@ -20,15 +26,7 @@ const atlasSlots = new Map(
     notes: `
     line.long line.guide line.simultaneous notes_long_among notes_long_among_crtcl
     notes_friction_among_flick notes_friction_among_crtcl notes_friction_among_long notes_damage
-    notes_0 notes_1 notes_2 notes_3 notes_4 notes_5 notes_6 notes_flick_arrow_01
-    notes_flick_arrow_02 notes_flick_arrow_03 notes_flick_arrow_04 notes_flick_arrow_05
-    notes_flick_arrow_06 notes_flick_arrow_01_diagonal notes_flick_arrow_02_diagonal
-    notes_flick_arrow_03_diagonal notes_flick_arrow_05_diagonal notes_flick_arrow_06_diagonal
-    notes_flick_arrow_crtcl_01 notes_flick_arrow_crtcl_02 notes_flick_arrow_crtcl_03
-    notes_flick_arrow_crtcl_04 notes_flick_arrow_crtcl_05 notes_flick_arrow_crtcl_06
-    notes_flick_arrow_crtcl_01_diagonal notes_flick_arrow_crtcl_02_diagonal
-    notes_flick_arrow_crtcl_03_diagonal notes_flick_arrow_crtcl_04_diagonal
-    notes_flick_arrow_crtcl_05_diagonal notes_flick_arrow_crtcl_06_diagonal`,
+    notes_0 notes_1 notes_2 notes_3 notes_4 notes_5 notes_6 ${atlasFlickArrowSlots.join(' ')}`,
     lane: `
     base dividers judgeLine`,
     judgment: `

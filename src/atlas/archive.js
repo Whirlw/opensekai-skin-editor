@@ -222,6 +222,10 @@ const AtlasArchive = (() => {
   // Preserve all original groups. Only the preset's default combination is translated.
   function compatibleProject(project) {
     validate(project);
+    for (const group of project.manifest.groups.filter(g => g.category === 'notes')) {
+      const unsupported = Object.keys(group.slots).find(key => key.endsWith('_down') || key === 'notes.notes_flick_arrow_04_diagonal');
+      check(!unsupported, '旧版 Atlas 不支持槽位 ' + unsupported + '，请使用「导出资源包」保留贴图');
+    }
     const manifest = structuredClone(project.manifest);
     const audio = presetAudio(manifest);
     if (audio?.overrides) {

@@ -5,9 +5,6 @@ const AtlasHitParticles = (() => {
     cos = Math.cos(27.1 * rad);
   const focal = 540 / Math.tan(25 * rad),
     laneUnit = 0.84;
-  // OpenSekai ArtSource/Tools/Effects.cs measures one lane as 88.26 texels
-  // of the tap frame's 128-texel cell, on a prefab billboard of size 1.8.
-  const noteParticleScale = laneUnit / ((1.8 * 88.26) / 128);
   const zero = [0, 0, 0],
     right = [1, 0, 0],
     up = [0, 1, 0],
@@ -77,11 +74,17 @@ const AtlasHitParticles = (() => {
   }
   function random(seed) {
     return () => {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      return seed / 4294967296;
+      // Mulberry32 mixes adjacent particle seeds before sampling position and velocity.
+      seed = (seed + 0x6d2b79f5) >>> 0;
+      let value = Math.imul(seed ^ (seed >>> 15), seed | 1);
+      value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+      return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
     };
   }
-  function pose(e, v, position = false) {
+  // Emitter transforms are fixed by the prefab. Compose them once for positions
+  // and directions (the two use different scaling rules in local scale mode).
+  const transforms = new WeakMap();
+  function composePose(e, v, position) {
     for (let i = 0; i < e.pose.length; i++) {
       const [offset, q, scale] = e.pose[i];
       if (position || e.hierarchy || i === 0) v = times(v, scale);
@@ -90,14 +93,35 @@ const AtlasHitParticles = (() => {
     }
     return v;
   }
-  function spawn(shape, roll, beam) {
+  function pose(e, v, position = false) {
+    let basis = transforms.get(e);
+    if (!basis) transforms.set(e, (basis = []));
+    const index = position ? 1 : 0;
+    let m = basis[index];
+    if (!m) {
+      const origin = position ? composePose(e, zero, true) : zero;
+      m = basis[index] = [origin, ...[right, up, forward].map(axis => {
+        const p = composePose(e, axis, position);
+        return p.map((value, i) => value - origin[i]);
+      })];
+    }
+    const [o, x, y, z] = m;
+    return [o[0] + x[0]*v[0] + y[0]*v[1] + z[0]*v[2],
+      o[1] + x[1]*v[0] + y[1]*v[1] + z[1]*v[2],
+      o[2] + x[2]*v[0] + y[2]*v[1] + z[2]*v[2]];
+  }
+  function spawn(shape, roll, beam, burstPhase) {
     let p = zero,
       dir = forward;
     if (!shape) return [p, dir];
-    const angle = roll() * shape.arc * rad,
+    const randomAngle = roll();
+    const angle = (shape.burstSpread ? burstPhase : randomAngle) * shape.arc * rad,
       cx = Math.cos(angle),
       sy = Math.sin(angle);
-    const radius = shape.radius * Math.sqrt(mix((1 - shape.thickness) ** 2, 1, roll()));
+    const volume = shape.type === 0 || shape.type === 2;
+    const power = volume ? 3 : 2;
+    const radial = mix((1 - shape.thickness) ** power, 1, roll()) ** (1 / power);
+    const radius = shape.radius * radial;
     const cone = shape.angle * rad;
     switch (shape.type) {
       case 5: // Box
@@ -113,35 +137,55 @@ const AtlasHitParticles = (() => {
         break;
       }
       case 4: // Cone
-        dir = [cx * Math.sin(cone), sy * Math.sin(cone), Math.cos(cone)];
+        {
+          const slope = radial * Math.tan(cone), norm = Math.hypot(1, slope);
+          dir = [cx * slope / norm, sy * slope / norm, 1 / norm];
+        }
         p = [cx * radius, sy * radius, 0];
         break;
       default: // Circle
         p = [cx * radius, sy * radius, 0];
         dir = [cx, sy, 0];
     }
+    if (shape.randomDirection) {
+      const phi = roll() * 2 * Math.PI, z = roll() * 2 - 1, r = Math.sqrt(1 - z * z);
+      const scattered = [r * Math.cos(phi), r * Math.sin(phi), z];
+      dir = dir.map((v, i) => mix(v, scattered[i], shape.randomDirection));
+      dir = mul(dir, 1 / (Math.hypot(...dir) || 1));
+    }
     const [rx, ry, rz] = shape.rotation.map(v => v * rad);
     const offset = beam ? [shape.pos[0], 0, shape.pos[2]] : shape.pos;
     return [add(offset, euler(times(p, shape.scale), rx, ry, rz)), euler(dir, rx, ry, rz)];
   }
   const histories = new WeakMap();
-  function trajectory(e, seed, beam, birthPhase) {
+  let particleFrame = 0;
+  function trajectory(e, seed, beam, birthPhase, burstPhase) {
     let cache = histories.get(e);
     if (!cache) {
-      cache = new Map();
+      cache = { swept: particleFrame, tracks: new Map() };
       histories.set(e, cache);
+    } else if (particleFrame - cache.swept >= 16) {
+      // Evict inactive tracks, never the still-visible tail of a wide chord.
+      for (const [key, track] of cache.tracks)
+        if (track.seen < particleFrame - 1) cache.tracks.delete(key);
+      cache.swept = particleFrame;
     }
-    const key = seed + '/' + beam;
-    if (cache.has(key)) return cache.get(key);
+    const existing = cache.tracks.get(seed);
+    if (existing && existing.beam === beam && existing.birthPhase === birthPhase && existing.burstPhase === burstPhase) {
+      existing.seen = particleFrame;
+      return existing;
+    }
     const roll = random(seed),
       pick = roll(),
       life = curve(e.life, birthPhase, pick);
-    const [p, dir] = spawn(e.shape, roll, beam);
+    const [p, dir] = spawn(e.shape, roll, beam, burstPhase);
     const velocity = pose(e, mul(dir, curve(e.speed, birthPhase, roll())));
     const colorMix = roll(),
-      startColor = e.tint.map((v, i) => mix(e.minTint?.[i] ?? v, v, colorMix));
+      startColor = e.randomGradient
+        ? [1, 2, 3].map(i => colorAt(e.randomGradient.rgb, colorMix, i)).concat(colorAt(e.randomGradient.alpha, colorMix, 1))
+        : e.tint.map((v, i) => mix(e.minTint?.[i] ?? v, v, colorMix));
     const track = {
-      life,
+      seen: particleFrame, beam, birthPhase, burstPhase, life,
       pick,
       sizePick: roll(),
       framePick: roll(),
@@ -149,10 +193,14 @@ const AtlasHitParticles = (() => {
       startColor,
       position: [pose(e, p, true)],
       velocity,
+      rotation: e.angular && typeof e.angular !== 'number' ? [0] : null,
       picks: [roll(), roll(), roll()]
     };
-    if (cache.size >= 256) cache.delete(cache.keys().next().value);
-    cache.set(key, track);
+    track.size = curve(e.size, birthPhase, track.sizePick);
+    track.height = e.height === undefined ? track.size : curve(e.height, birthPhase, track.sizePick);
+    track.frameStart = e.sheet ? curve(e.sheet[2], birthPhase, track.framePick) : 0;
+    if (e.orbital) track.orbitCenter = pose(e, zero, true);
+    cache.tracks.set(seed, track);
     return track;
   }
   function field(e, track, name, t, beam) {
@@ -163,23 +211,49 @@ const AtlasHitParticles = (() => {
   }
   // Cache fixed time steps. Pausing, seeking and exporting a frame sample the same trajectory.
   function sample(e, track, age, beam) {
+    if (!e.velocity && !e.force && !e.clamp && !e.orbital && !track.rotation &&
+      (e.speedModifier === undefined || typeof e.speedModifier === 'number')) {
+      const v = track.velocity, dt = age * (e.speedModifier ?? 1);
+      return [add(track.position[0], mul(v, dt)), mul(v, e.speedModifier ?? 1), age * (e.angular || 0)];
+    }
     const hz = 60,
       idx = Math.floor(age * hz),
       pts = track.position;
     while (pts.length <= idx + 1) {
-      const t = (pts.length - 0.5) / (hz * track.life),
-        drift = field(e, track, 'velocity', t, beam);
-      let v = add(track.velocity, mul(field(e, track, 'force', t, beam), 1 / hz));
+      const t = (pts.length - 0.5) / (hz * track.life);
+      const dt = curve(e.speedModifier ?? 1, t, track.pick) / hz;
+      let drift = field(e, track, 'velocity', t, beam);
+      if (e.orbital && dt > 0) {
+        // Orbital velocity rotates the offset about the emitter, in radians per second.
+        let omega = e.orbital.map((k, i) => curve(k, t, track.picks[i]));
+        if (!e.velocityWorld) for (const [, q] of e.pose) omega = rotate(omega, q);
+        const speed = Math.hypot(...omega);
+        if (speed > 0) {
+          const half = speed * dt * 0.5;
+          const q = [...mul(omega, Math.sin(half) / speed), Math.cos(half)];
+          const offset = add(pts.at(-1), mul(track.orbitCenter, -1));
+          drift = add(drift, mul(add(rotate(offset, q), mul(offset, -1)), 1 / dt));
+        }
+      }
+      let v = add(add(track.velocity, drift), mul(field(e, track, 'force', t, beam), 1 / hz));
       if (e.clamp) {
         const speed = Math.hypot(...v),
           max = curve(e.clamp[0], t, track.pick);
-        if (speed > max && speed > 0) v = mul(v, mix(speed, max, e.clamp[1]) / speed);
+        if (speed > max && speed > 0) {
+          // Shuriken applies dampen to total velocity, at a 30 Hz reference step.
+          const excess = (speed - max) * (1 - e.clamp[1]) ** (30 / hz);
+          v = mul(v, (max + excess) / speed);
+        }
       }
-      track.velocity = v;
-      pts.push(add(pts.at(-1), mul(add(v, drift), 1 / hz)));
+      track.velocity = add(v, mul(drift, -1));
+      pts.push(add(pts.at(-1), mul(v, dt)));
+      if (track.rotation) track.rotation.push(track.rotation.at(-1) + curve(e.angular, t, track.pick) / hz);
     }
-    const step = add(pts[idx + 1], mul(pts[idx], -1));
-    return [add(pts[idx], mul(step, age * hz - idx)), mul(step, hz)];
+    const a = pts[idx], b = pts[idx + 1];
+    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+    const fraction = age * hz - idx;
+    const spin = track.rotation ? mix(track.rotation[idx], track.rotation[idx + 1], fraction) : age * (e.angular || 0);
+    return [[a[0] + dx * fraction, a[1] + dy * fraction, a[2] + dz * fraction], [dx * hz, dy * hz, dz * hz], spin];
   }
   const near = 0.3;
   const edge = ([x, y, z]) => [x, y * cos + z * sin, z * cos - y * sin];
@@ -310,27 +384,10 @@ const AtlasHitParticles = (() => {
           width = b[0] / depth;
         const sh = Math.min(frameHeight, Math.abs((frameHeight * depth) / div));
         const sy = frameY + Math.max(0, Math.min(frameHeight - sh, t * frameHeight - sh / 2));
-        if (uv === fullFrame) {
-          c.drawImage(tile.canvas, sx, sy, sw, sh, x, row, width, 1);
-        } else {
-          // Adjacent lane lights share a pixel boundary. Keep the UV at each sample center
-          // unchanged when assigning the edge pixel to exactly one of the two lanes.
-          const leftPixel = Math.ceil(x - 0.5),
-            rightPixel = Math.ceil(x + width - 0.5);
-          const count = rightPixel - leftPixel;
-          if (count > 0)
-            c.drawImage(
-              tile.canvas,
-              sx + ((leftPixel - x) * sw) / width,
-              sy,
-              (count * sw) / width,
-              sh,
-              leftPixel,
-              row,
-              count,
-              1
-            );
-        }
+        // The GPU assigns a shared edge to one quad. Fractional Canvas2D
+        // rectangles antialias the edge twice, leaving a seam between lights.
+        const first = Math.ceil(x - 0.5), last = Math.ceil(x + width - 0.5);
+        if (last > first) c.drawImage(tile.canvas, sx, sy, sw, sh, first, row, last - first, 1);
       }
       c.restore();
       return;
@@ -424,11 +481,24 @@ const AtlasHitParticles = (() => {
     c.drawImage(scratch, 0, 0, w, h, left, top, w, h);
     c.restore();
   }
-  function place(v, opts, translate) {
-    const wide = [v[0] * opts.width, v[1], v[2]];
-    const rotated = opts.angle ? euler(wide, 0, 0, opts.angle) : wide;
-    const result = times(rotated, [opts.scale[0], opts.scale[1], 1]);
-    return translate ? add(result, opts.anchor) : result;
+  function place(v, opts, translate, widthScale = opts.width) {
+    let x = v[0] * widthScale, y = v[1];
+    if (opts.angle) {
+      const cosine = Math.cos(opts.angle), sine = Math.sin(opts.angle);
+      [x, y] = [x * cosine - y * sine, x * sine + y * cosine];
+    }
+    x *= opts.scale[0];
+    y *= opts.scale[1];
+    return translate ? [x + opts.anchor[0], y + opts.anchor[1], v[2] + opts.anchor[2]] : [x, y, v[2]];
+  }
+  const emitterScales = new WeakMap();
+  function emitterScale(e) {
+    let scale = emitterScales.get(e);
+    if (!scale) {
+      scale = e.pose.reduce((s, part, i) => e.hierarchy || !i ? times(s, part[2]) : s, [1, 1, 1]);
+      emitterScales.set(e, scale);
+    }
+    return scale;
   }
   function paint(c, e, track, age, phase, opts, img, tile) {
     if (age < 0 || age >= track.life) return;
@@ -437,92 +507,83 @@ const AtlasHitParticles = (() => {
       beam = opts.alignBeam && ['aura', 'aura_add'].includes(e.name);
     const alpha = track.startColor[3] * (e.fade ? colorAt(e.fade.alpha, t, 1) : 1);
     if (alpha <= 0.002) return;
-    const [p, velocity] = sample(e, track, age, beam);
-    const [nx, ny, start, animation, cycles] = e.sheet || [1, 1, 0, 0, 1];
+    const [p, velocity, rotation] = sample(e, track, age, beam);
+    const [nx, ny, , animation, cycles] = e.sheet || [1, 1, 0, 0, 1];
     const frame = Math.floor(
-      (curve(start, phase, track.framePick) + curve(animation, t, track.framePick) * cycles) * nx * ny + 1e-6
+      (track.frameStart + curve(animation, t, track.framePick) * cycles) * nx * ny + 1e-6
     );
     const index = ((frame % (nx * ny)) + nx * ny) % (nx * ny);
     const sw = (img.naturalWidth || img.width) / nx,
       sh = (img.naturalHeight || img.height) / ny;
     const rect = [(index % nx) * sw, Math.floor(index / nx) * sh, sw, sh];
-    const tint = track.startColor
-      .slice(0, 3)
-      .map((v, i) => Math.round(15 * v * (e.fade ? colorAt(e.fade.rgb, t, i + 1) : 1)) / 15);
-    const src = AtlasEffectSurface.active(c) ? { img, rect, color: tint } : tile(img, rect, tint);
-    const size = curve(e.size, phase, track.sizePick),
-      grow = curve(e.grow ?? 1, t, pick);
+    const tint = track.tint || (track.tint = [1, 1, 1]);
+    for (let i = 0; i < 3; i++)
+      tint[i] = Math.round(255 * track.startColor[i] * (e.fade ? colorAt(e.fade.rgb, t, i + 1) : 1)) / 255;
+    const gpu = AtlasEffectSurface.active(c);
+    const opacity = Math.min(1, alpha);
+    const src = gpu ? { img, rect, color: tint, opacity: e.additive ? -opacity : opacity } : tile(img, rect, tint);
+    const grow = curve(e.grow ?? 1, t, pick);
     const holdSheet = opts.holdBeam && e.name === 'aura';
-    const width = (holdSheet ? laneUnit : size) * grow;
-    let height = curve(e.height ?? e.size, phase, track.sizePick) * curve(e.growY ?? e.grow ?? 1, t, pick);
-    let xAxis = right,
-      yAxis = up;
-    let spin = curve(e.spin, phase, track.spinPick) + age * curve(e.angular ?? 0, t, pick);
-    if (e.mode === 1) {
-      const vx = velocity[0],
-        vy = velocity[1] * cos + velocity[2] * sin;
-      spin += Math.atan2(-vx, vy);
-      height = Math.abs(height * e.stretch[0] + Math.hypot(...velocity) * e.stretch[1]);
-    }
-    if (e.mode === 2 || e.mode === 4) yAxis = forward;
-    else if (!e.local) yAxis = [0, cos, sin];
-    const tiltX = curve(e.tilt?.[0] ?? 0, phase, pick),
-      tiltY = curve(e.tilt?.[1] ?? 0, phase, pick);
-    function axis(axis) {
-      const [x, y, z] = euler(axis, tiltX, tiltY, spin);
-      const v = add(add(mul(xAxis, x), mul(yAxis, y)), [0, 0, z]);
-      if (e.mode === 0 && e.local) return pose(e, v);
-      const scale = e.pose.reduce((s, part, i) => (e.hierarchy || !i ? times(s, part[2]) : s), [1, 1, 1]);
-      return mul(v, axis === right ? scale[0] : scale[1]);
-    }
+    const width = (holdSheet ? laneUnit : track.size) * grow;
+    const height = track.height * (e.growY === undefined ? grow : curve(e.growY, t, pick));
     const pivot = beam ? [e.pivot[0], 0.5] : e.pivot;
-    c.globalAlpha = Math.min(1, alpha);
-    c.globalCompositeOperation = e.additive ? 'lighter' : 'source-over';
-    if (opts.laneFloor && e.mode === 2) {
-      // The prefab floor strip is wider than one effect lane (1.267 vs 0.84), and
-      // extends in front of z=0. Intersect it in emitter space, retaining atlas UVs.
-      const axisX = mul(axis(right), width),
-        axisZ = mul(axis(up), height);
-      const left = p[0] + axisX[0] * (pivot[0] - 0.5);
-      const far = p[2] + axisZ[2] * (pivot[1] + 0.5);
-      const x0 = Math.max(left, -laneUnit / 2),
-        x1 = Math.min(left + axisX[0], laneUnit / 2);
-      const near = Math.max(0, far - axisZ[2]);
-      if (x1 <= x0 || far <= near) return;
-      const uv = [(x0 - left) / axisX[0], 0, (x1 - x0) / axisX[0], (far - near) / axisZ[2]];
-      quad(
-        c,
-        src,
-        place([(x0 + x1) / 2, p[1], (far + near) / 2], opts, true),
-        place([x1 - x0, 0, 0], opts, false),
-        place([0, 0, far - near], opts, false),
-        [0, 0],
-        uv
-      );
+    if (!gpu) {
+      c.globalAlpha = opacity;
+      c.globalCompositeOperation = e.additive ? 'lighter' : 'source-over';
+    }
+    // Unity's horizontal billboard spans size / sqrt(2) on each ground axis.
+    // The upright billboard spans the full particle size. The emitter position is
+    // already in world units and must not be multiplied by either size factor.
+    const factor = e.mode === 2 ? Math.SQRT1_2 : 1;
+    // Only Hierarchy scaling stretches the emitted billboard with the controller.
+    // Local emitters inherit the position of their transform, even on a wide flick.
+    const widthScale = e.hierarchy || e.pose.length === 1 ? opts.width : 1;
+    const emitterOffset = opts.width !== widthScale ? pose(e, zero, true)[0] * (opts.width - widthScale) : 0;
+    const center = place([p[0] * widthScale + emitterOffset, p[1], p[2]], opts, true, 1);
+    if (e.world && opts.birthLane) center[0] += (opts.birthLane(age) - opts.lane) * laneUnit;
+    if (e.mode === 1) {
+      // BakeMesh puts the U=0 edge at the particle and extends U along
+      // the reverse velocity. Negative velocityScale reverses the tail.
+      const speed = Math.hypot(...velocity);
+      if (speed < 1e-8) return;
+      const back = mul(velocity, -1 / speed);
+      const normal = cross([0, -sin, cos], back);
+      const crossSize = Math.hypot(...normal);
+      if (crossSize < 1e-8) return;
+      const scale = emitterScale(e);
+      const dx = place(mul(back, height * scale[1] * e.stretch[0] + speed * e.stretch[1]), opts, false, widthScale);
+      const dy = place(mul(normal, width * scale[0] / crossSize), opts, false, widthScale);
+      quad(c, src, add(center, mul(dx, 0.5)), dx, dy, pivot);
       return;
     }
-    // Size the burst around its hit point before applying the pack layout. A held
-    // sheet has an explicit lane width; its horizontal span follows the note.
-    const scale = opts.laneFloor || e.mode === 4 ? 1 : noteParticleScale;
-    // Adjacent tap auras meet because their prefab widths exceed the 0.84 lane spacing.
-    // The tap-frame artwork calibration only sizes the surrounding burst horizontally.
-    const tapSheet = opts.tapAura && (e.name === 'aura' || e.name === 'aura_add');
-    const displayWidth = holdSheet || tapSheet ? width : width * scale;
-    const center = place(mul(p, scale), opts, true);
-    if (e.world && opts.birthLane) center[0] += (opts.birthLane(age) - opts.lane) * laneUnit;
+    let axes = track.axes;
+    if (!axes) {
+      const spin = curve(e.spin, phase, track.spinPick) + rotation;
+      const tiltX = curve(e.tilt?.[0] ?? 0, phase, pick), tiltY = curve(e.tilt?.[1] ?? 0, phase, pick);
+      const ground = e.mode === 2 || e.mode === 4;
+      const scale = emitterScale(e);
+      axes = [right, up].map((axis, i) => {
+        const [x, y, z] = euler(axis, tiltX, tiltY, spin);
+        const vector = ground ? [x, 0, z + y] : e.local ? [x, y, z] : [x, cos * y, z + sin * y];
+        return e.mode === 0 && e.local ? pose(e, vector) : mul(vector, scale[i]);
+      });
+      if (!e.angular) track.axes = axes;
+    }
     quad(
       c,
       src,
       center,
-      place(mul(axis(right), displayWidth), opts, false),
-      place(mul(axis(up), height * scale), opts, false),
+      place(mul(axes[0], width * factor), opts, false, widthScale),
+      place(mul(axes[1], height * factor), opts, false, widthScale),
       pivot
     );
   }
   function emit(c, e, time, opts, img, tile, seed) {
-    const roll = random(seed),
-      elapsed = time - curve(e.delay, 0, roll());
-    if (elapsed < 0) return;
+    const roll = random(seed);
+    const sinceStart = time - curve(e.delay, 0, roll());
+    if (sinceStart < 0) return;
+    // A prewarmed looping system already contains a full cycle at Play().
+    const elapsed = sinceStart + (e.prewarm ? e.duration : 0);
     const limit = Math.max(curve(e.life, 0, 0), curve(e.life, 0, 1));
     const last = e.loop ? Math.floor(elapsed / e.duration) : 0;
     const first = e.loop ? Math.max(0, Math.floor((elapsed - limit) / e.duration)) : 0;
@@ -530,7 +591,7 @@ const AtlasHitParticles = (() => {
     for (let cycle = first; cycle <= last; cycle++) {
       const now = elapsed - cycle * e.duration;
       let serial = 0;
-      function birth(at, id) {
+      function birth(at, id, burstPhase = 0) {
         const age = now - at;
         if (age < 0 || age > limit) return;
         const phase = at / e.duration;
@@ -538,13 +599,14 @@ const AtlasHitParticles = (() => {
           e,
           (seed + Math.imul(cycle + 1, 2654435761) + Math.imul(id + 1, 2246822519)) >>> 0,
           beam,
-          phase
+          phase,
+          burstPhase
         );
         paint(c, e, track, age, phase, opts, img, tile);
       }
       for (const [at, count] of e.bursts) {
         const n = Math.min(e.limit, Math.round(curve(count, at / e.duration, roll())));
-        for (let i = 0; i < n; i++) birth(at, serial++);
+        for (let i = 0; i < n; i++) birth(at, serial++, i / n);
       }
       const rate = curve(e.rate, 0, roll());
       if (rate > 0) {
@@ -575,7 +637,10 @@ const AtlasHitParticles = (() => {
     quad,
     place,
     laneUnit,
-    begin: c => AtlasEffectSurface.begin(c, focal),
+    begin(c) {
+      particleFrame++;
+      return AtlasEffectSurface.begin(c, focal);
+    },
     end: AtlasEffectSurface.end,
     invalidate(image) {
       texels.delete(image);

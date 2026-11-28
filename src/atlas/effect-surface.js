@@ -1,10 +1,13 @@
-// Project particle quads into the existing Canvas2D scene in one ordered blending pass.
+// Share one WebGL context and vertex buffer for the hold mesh and the ordered particle pass.
 const AtlasEffectSurface = (() => {
   let renderer,
     attempted = false,
     target,
-    blend,
+    drewEffects,
     textures = new WeakMap();
+  const capacity = 512, stride = 13;
+  const vertices = new Float32Array(capacity * 4 * stride);
+  let count = 0, batchTexture;
   function create() {
     const canvas = document.createElement('canvas');
     const gl = canvas.getContext('webgl', {
@@ -34,27 +37,43 @@ const AtlasEffectSurface = (() => {
     }
     shader(
       gl.VERTEX_SHADER,
-      `attribute vec2 corner;
-      uniform vec3 origin, horizontal, vertical;
+      `attribute vec3 position;
+      attribute vec2 texCoord;
+      attribute vec4 sampleBounds, colorTint;
+      varying highp vec4 bounds, tint;
       uniform mat3 screen;
-      uniform bool backdrop;
+      uniform bool backdrop, holdPass;
       varying highp vec2 uv;
       void main() {
-        vec3 p = origin + corner.x*horizontal + corner.y*vertical;
+        vec3 p = position;
         vec3 clip = screen * p;
-        gl_Position = backdrop ? vec4(corner.x*2.0-1.0,1.0-corner.y*2.0,0.0,1.0) : vec4(clip.xy,p.z-0.6,p.z);
-        uv = corner;
+        gl_Position = backdrop ? vec4(p.x*2.0-1.0,1.0-p.y*2.0,0.0,1.0) : vec4(clip.xy,p.z-0.6,p.z);
+        if (holdPass) gl_Position = vec4(clip.xy,0.0,1.0);
+        uv = texCoord;
+        bounds = sampleBounds;
+        tint = colorTint;
       }`
     );
     shader(
       gl.FRAGMENT_SHADER,
       `precision highp float;
       uniform sampler2D sheet;
-      uniform vec4 rect, bounds, tint;
+      uniform bool holdPass;
+      varying highp vec4 bounds, tint;
       varying highp vec2 uv;
       void main() {
-        vec4 color = texture2D(sheet,clamp(rect.xy + uv*rect.zw, bounds.xy,bounds.zw));
-        gl_FragColor = vec4(color.rgb*tint.rgb,color.a)*tint.a;
+        if (holdPass) {
+          // Interpolate distance across the strip and its width separately so
+          // a taper has one continuous U coordinate across both triangles.
+          vec2 st = vec2(uv.x / bounds.y, clamp(uv.y, bounds.z, 0.5-bounds.z));
+          vec4 base = texture2D(sheet,st);
+          vec4 active = texture2D(sheet,st+vec2(0.0,0.5));
+          gl_FragColor = vec4(mix(base.rgb,active.rgb,bounds.x)*tint.rgb,base.a)*tint.a;
+          return;
+        }
+        vec4 color = texture2D(sheet,clamp(uv,bounds.xy,bounds.zw));
+        // A negative opacity encodes the native additive pass: add RGB, keep destination alpha.
+        gl_FragColor = vec4(color.rgb*tint.rgb*abs(tint.a),color.a*max(0.0,tint.a));
       }`
     );
     gl.linkProgram(program);
@@ -64,16 +83,28 @@ const AtlasEffectSurface = (() => {
     }
     gl.useProgram(program);
     const uniforms = {};
-    for (const key of ['origin', 'horizontal', 'vertical', 'screen', 'rect', 'bounds', 'tint', 'backdrop'])
+    for (const key of ['screen', 'backdrop', 'holdPass'])
       uniforms[key] = gl.getUniformLocation(program, key);
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
-    const corner = gl.getAttribLocation(program, 'corner');
-    gl.enableVertexAttribArray(corner);
-    gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
+    gl.bufferData(gl.ARRAY_BUFFER, vertices.byteLength, gl.DYNAMIC_DRAW);
+    let offset = 0;
+    for (const [name, size] of [['position', 3], ['texCoord', 2], ['sampleBounds', 4], ['colorTint', 4]]) {
+      const location = gl.getAttribLocation(program, name);
+      gl.enableVertexAttribArray(location);
+      gl.vertexAttribPointer(location, size, gl.FLOAT, false, stride * 4, offset * 4);
+      offset += size;
+    }
+    const indices = new Uint16Array(capacity * 6);
+    for (let i = 0; i < capacity; i++) {
+      const v = i * 4;
+      indices.set([v, v + 1, v + 2, v + 2, v + 1, v + 3], i * 6);
+    }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     const background = newTexture(gl);
     const max = gl.getParameter(gl.MAX_VIEWPORT_DIMS),
       texLimit = gl.getParameter(gl.MAX_TEXTURE_SIZE);
@@ -95,19 +126,25 @@ const AtlasEffectSurface = (() => {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     return texture;
   }
-  function begin(c, focal) {
+  function prepare(c) {
     if (!attempted) {
       attempted = true;
       renderer = create();
     }
     if (!renderer || renderer.gl.isContextLost()) return false;
-    const { gl, canvas, uniforms } = renderer;
+    const { gl, canvas } = renderer;
     const w = c.canvas.width,
       h = c.canvas.height;
     if (!w || !h || w > renderer.maxWidth || h > renderer.maxHeight) return false;
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
     gl.viewport(0, 0, w, h);
+    return true;
+  }
+  function begin(c, focal) {
+    if (!prepare(c)) return false;
+    const { gl, uniforms } = renderer;
+    const w = c.canvas.width, h = c.canvas.height;
     const { a, b, c: k, d, e, f } = c.getTransform();
     gl.uniformMatrix3fv(uniforms.screen, false, [
       (2 * a * focal) / w,
@@ -131,21 +168,22 @@ const AtlasEffectSurface = (() => {
     }
     gl.disable(gl.BLEND);
     gl.uniform1i(uniforms.backdrop, 1);
-    gl.uniform4f(uniforms.rect, 0, 0, 1, 1);
-    gl.uniform4f(uniforms.bounds, 0, 0, 1, 1);
-    gl.uniform4f(uniforms.tint, 1, 1, 1, 1);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    count = 0;
+    batchTexture = renderer.background;
+    appendQuad([0, 0, 1], [1, 0, 0], [0, 1, 0], 0, 0, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1);
+    flush();
     gl.uniform1i(uniforms.backdrop, 0);
     gl.enable(gl.BLEND);
     target = c;
-    blend = null;
+    drewEffects = false;
     return true;
   }
   function end() {
     if (!target) return;
     const c = target;
     target = null;
-    if (!renderer || !blend) return;
+    if (!renderer || !drewEffects) return;
+    flush();
     c.save();
     c.resetTransform();
     c.globalAlpha = 1;
@@ -155,38 +193,111 @@ const AtlasEffectSurface = (() => {
   }
   function draw(c, src, origin, dx, down, uv) {
     if (!renderer || c !== target) return false;
-    const { gl, uniforms } = renderer;
-    if (blend !== c.globalCompositeOperation) {
-      blend = c.globalCompositeOperation;
-      gl.blendFunc(gl.ONE, blend === 'lighter' ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
-    }
     const img = src.img;
-    let texture = textures.get(img);
-    if (!texture) {
-      texture = newTexture(gl);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
-      textures.set(img, texture);
-    } else gl.bindTexture(gl.TEXTURE_2D, texture);
+    selectTexture(img);
+    const opacity = src.opacity ?? (c.globalCompositeOperation === 'lighter' ? -c.globalAlpha : c.globalAlpha);
+    drewEffects = true;
     const iw = img.naturalWidth || img.width,
       ih = img.naturalHeight || img.height;
+
     const [x, y, w, h] = src.rect,
       [r, g, b] = src.color || [1, 1, 1];
     const [u0, v0, du, dv] = uv;
-    gl.uniform4f(uniforms.rect, (x + u0 * w) / iw, (y + v0 * h) / ih, (du * w) / iw, (dv * h) / ih);
-    const hx = Math.min(1, w) / 2,
-      hy = Math.min(1, h) / 2;
-    gl.uniform4f(uniforms.bounds, (x + hx) / iw, (y + hy) / ih, (x + w - hx) / iw, (y + h - hy) / ih);
-    gl.uniform4f(uniforms.tint, r, g, b, c.globalAlpha);
-    gl.uniform3fv(uniforms.origin, origin);
-    gl.uniform3fv(uniforms.horizontal, dx);
-    gl.uniform3fv(uniforms.vertical, down);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    const hx = Math.min(1, w) / 2, hy = Math.min(1, h) / 2;
+    appendQuad(origin, dx, down, (x + u0 * w) / iw, (y + v0 * h) / ih, du * w / iw, dv * h / ih,
+      (x + hx) / iw, (y + hy) / ih, (x + w - hx) / iw, (y + h - hy) / ih, r, g, b, opacity);
     return true;
+  }
+  function selectTexture(img) {
+    let texture = textures.get(img);
+    if (!texture) {
+      const { gl } = renderer;
+      texture = newTexture(gl);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      textures.set(img, texture);
+    }
+    if (texture !== batchTexture || count === capacity) {
+      flush();
+      batchTexture = texture;
+    }
+  }
+  // Hold bodies form a single transparent layer below the heads. Adjacent
+  // mesh strips share vertices geometrically and the rasterizer owns each edge once.
+  function beginHolds(c) {
+    if (c.globalAlpha !== 1 || c.globalCompositeOperation !== 'source-over' || !prepare(c)) return false;
+    const { gl, uniforms, canvas } = renderer;
+    const { a, b, c: k, d, e, f } = c.getTransform();
+    const w = canvas.width / 2, h = canvas.height / 2;
+    gl.uniformMatrix3fv(uniforms.screen, false, [a/w,-b/h,0, k/w,-d/h,0, e/w-1,1-f/h,1]);
+    gl.uniform1i(uniforms.holdPass, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    count = 0;
+    batchTexture = null;
+    return true;
+  }
+  function holdStrip(img, mix, tint, a, b, leftA, rightA, leftB, rightB, u0, u1) {
+    selectTexture(img);
+    let i = count++ * 4 * stride;
+    for (let corner = 0; corner < 4; corner++) {
+      const end = corner >= 2, right = corner & 1;
+      const p = end ? b : a;
+      const l = end ? leftB : leftA, r = end ? rightB : rightA;
+      const width = Math.max(Math.abs(r - l), 0.0001);
+      vertices[i++] = right ? r : l;
+      vertices[i++] = p.y;
+      vertices[i++] = 1;
+      vertices[i++] = (right ? u1 : u0) * width;
+      vertices[i++] = 0.45 - 0.4 * p.along;
+      vertices[i++] = mix;
+      vertices[i++] = width;
+      vertices[i++] = 0.5 / img.height;
+      vertices[i++] = 0;
+      for (let channel = 0; channel < 4; channel++) vertices[i++] = tint[channel];
+    }
+  }
+  function endHolds(c) {
+    const { gl, uniforms, canvas } = renderer;
+    const drew = !!batchTexture;
+    flush();
+    gl.uniform1i(uniforms.holdPass, 0);
+    if (!drew) return;
+    c.save();
+    c.resetTransform();
+    c.drawImage(canvas, 0, 0);
+    c.restore();
+  }
+  // Keep the scene's blend order. Adjacent quads with the same sheet
+  // share one upload and draw, including particles with different UVs, tint or depth.
+  function appendQuad(origin, dx, dy, u, v, du, dv, x0, y0, x1, y1, r, g, b, alpha) {
+    let i = count++ * 4 * stride;
+    for (let corner = 0; corner < 4; corner++) {
+      const right = corner & 1, bottom = corner >> 1;
+      for (let axis = 0; axis < 3; axis++)
+        vertices[i++] = origin[axis] + right * dx[axis] + bottom * dy[axis];
+      vertices[i++] = u + right * du;
+      vertices[i++] = v + bottom * dv;
+      vertices[i++] = x0;
+      vertices[i++] = y0;
+      vertices[i++] = x1;
+      vertices[i++] = y1;
+      vertices[i++] = r;
+      vertices[i++] = g;
+      vertices[i++] = b;
+      vertices[i++] = alpha;
+    }
+  }
+  function flush() {
+    if (!count) return;
+    const { gl } = renderer;
+    gl.bindTexture(gl.TEXTURE_2D, batchTexture);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, vertices.subarray(0, count * 4 * stride));
+    gl.drawElements(gl.TRIANGLES, count * 6, gl.UNSIGNED_SHORT, 0);
+    count = 0;
   }
   function invalidate(img) {
     const texture = textures.get(img);
     if (texture) renderer?.gl.deleteTexture(texture);
     textures.delete(img);
   }
-  return { begin, end, draw, invalidate, active: c => !!renderer && target === c };
+  return { begin, end, draw, beginHolds, holdStrip, endHolds, invalidate, active: c => !!renderer && target === c };
 })();

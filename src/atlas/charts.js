@@ -101,8 +101,13 @@ const AtlasCharts = (() => {
     const extraJudgments = [];
     for (const head of list) {
       if (incoming.has(head.id) || head.nextConnectionId == null || head.nextConnectionId < 0) continue;
-      const chain = [];
-      const hasComboGrid = [1, 6, 7].includes(Number(head.category));
+      const owner = segments.get(head.id);
+      const hasComboGrid = [1, 6, 7].includes(owner.category);
+      const hold = {
+        start: owner.start, category: owner.category, kind: owner.kind, critical: owner.critical,
+        active: hasComboGrid && !head.isSkip && !head.isDecoration,
+        id: head.id, segments: []
+      };
       let note = head;
       let previousAnchor = head.ticks;
       while (note && !visited.has(note.id)) {
@@ -110,9 +115,10 @@ const AtlasCharts = (() => {
         const segment = segments.get(note.id);
         if (segment.kind === 'guide') break;
         if (segment.end > segment.start) {
-          segment.holdChain = chain;
-          const { start, end, lane, width, endLane, endWidth } = segment;
-          chain.push({ start, end, lane, width, endLane, endWidth });
+          segment.hold = hold;
+          segment.holdIndex = hold.segments.length;
+          const { start, end, lane, width, endLane, endWidth, lineType } = segment;
+          hold.segments.push({ start, end, lane, width, endLane, endWidth, lineType });
         }
         note = byId.get(note.nextConnectionId);
         if (!hasComboGrid || !note) continue;
@@ -300,7 +306,7 @@ const AtlasCharts = (() => {
       }
     }
     if (isPlaying) pauseAudioAndBeatmap();
-    clearResumePlaybackPosition();
+    AtlasLiveAudio.setTrack(soundtrack);
     isSeeking = false;
     if (seekRafId) cancelAnimationFrame(seekRafId);
     seekRafId = null;

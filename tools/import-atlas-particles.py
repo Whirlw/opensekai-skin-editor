@@ -81,6 +81,8 @@ def prefab(path):
                  rate=curve(emission["rateOverTime"]),
                  bursts=[[b["time"] + i * b["repeatInterval"], curve(b["countCurve"])]
                          for b in emission["m_Bursts"] for i in range(b["cycleCount"])])
+        if ps["looping"] and ps["prewarm"]:
+            e["prewarm"] = True
         material = r["m_Materials"][0].get("guid")
         if material in ("216617df789967d4cb2ded1e061b5234", "0dba10415afc0ed4bb324ffd1aa5c3c9"):
             e["trail"] = True
@@ -90,8 +92,12 @@ def prefab(path):
             e["height"] = curve(main["startSizeY"])
         if main["rotation3D"]:
             e["tilt"] = [curve(main[k]) for k in ("startRotationX", "startRotationY")]
-        if color["minMaxState"] == 3:
+        if color["minMaxState"] == 4:
+            e["randomGradient"] = gradient(color)
+        elif color["minMaxState"] == 2:
             e["minTint"] = vector(color["minColor"])
+        if not ps["autoRandomSeed"]:
+            e["seed"] = ps["randomSeed"]
         if uv["enabled"]:
             e["sheet"] = [uv["tilesX"], uv["tilesY"], curve(uv["startFrame"]),
                           curve(uv["frameOverTime"]), uv["cycles"]]
@@ -100,6 +106,10 @@ def prefab(path):
                               rotation=vector(shape["m_Rotation"]), scale=vector(shape["m_Scale"]),
                               radius=shape["radius"]["value"], thickness=shape["radiusThickness"],
                               arc=shape["arc"]["value"], angle=shape["angle"], length=shape["length"])
+            if shape["arc"]["mode"] == 3:
+                e["shape"]["burstSpread"] = True
+            if shape["randomDirectionAmount"]:
+                e["shape"]["randomDirection"] = shape["randomDirectionAmount"]
         size = ps["SizeModule"]
         if size["enabled"]:
             e["grow"] = curve(size["curve"])
@@ -112,6 +122,14 @@ def prefab(path):
             if m["enabled"]:
                 e[key] = [curve(m[k]) for k in "xyz"]
                 e[key + "World"] = bool(m["inWorldSpace"])
+        motion = ps["VelocityModule"]
+        if motion["enabled"]:
+            orbital = [curve(motion["orbital" + axis]) for axis in "XYZ"]
+            if any(orbital):
+                e["orbital"] = orbital
+            multiplier = curve(motion["speedModifier"])
+            if multiplier != 1:
+                e["speedModifier"] = multiplier
         clamp = ps["ClampVelocityModule"]
         if clamp["enabled"]:
             e["clamp"] = [curve(clamp["magnitude"]), clamp["dampen"]]
@@ -121,15 +139,17 @@ def prefab(path):
     return layers
 
 
-def clean(value):
+def clean(value, exact=False):
     if isinstance(value, dict):
-        return {k: clean(v) for k, v in value.items()}
+        # Sheet coordinates sit exactly on tile boundaries (e.g. 65/256). Rounding
+        # before the runtime floors the frame selects the preceding artwork.
+        return {k: clean(v, exact or k == "sheet") for k, v in value.items()}
     if isinstance(value, list):
-        return [clean(v) for v in value]
+        return [clean(v, exact) for v in value]
     if isinstance(value, float):
         if not math.isfinite(value):
             return None
-        return round(value, 7)
+        return value if exact else round(value, 7)
     return value
 
 
