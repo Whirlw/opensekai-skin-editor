@@ -1,5 +1,5 @@
 // OpenSekai's LiveFrontView projects the tap-effect world through a separate perspective camera.
-const AtlasHitParticles = (() => {
+function createAtlasHitParticles(AtlasEffectSurface) {
   const rad = Math.PI / 180,
     sin = Math.sin(27.1 * rad),
     cos = Math.cos(27.1 * rad);
@@ -637,9 +637,9 @@ const AtlasHitParticles = (() => {
     quad,
     place,
     laneUnit,
-    begin(c) {
+    begin(c, pass) {
       particleFrame++;
-      return AtlasEffectSurface.begin(c, focal);
+      return AtlasEffectSurface.begin(c, focal, pass);
     },
     end: AtlasEffectSurface.end,
     invalidate(image) {
@@ -647,4 +647,4 @@ const AtlasHitParticles = (() => {
       AtlasEffectSurface.invalidate(image);
     }
   };
-})();
+}

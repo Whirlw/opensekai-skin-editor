@@ -1,6 +1,6 @@
 // Background2DView first bakes sprites to an ARGB32 target. LiveFrontView then
 // samples that target again at display resolution. Both samplers are bilinear.
-const AtlasSpriteRaster = (() => {
+function createAtlasSpriteRaster() {
   const textures = new WeakMap();
   function texture(img) {
     let pixels = textures.get(img);
@@ -105,6 +105,7 @@ const AtlasSpriteRaster = (() => {
         }
         const a = (alpha * tint[3]) / 255;
         if (!a) continue;
+        dst[p * 4 + 3] = 255 * a + dst[p * 4 + 3] * (1 - a);
         for (let ch = 0; ch < 3; ch++) {
           const d = p * 4 + ch;
           dst[d] = lerp(data, i + ch, j + ch, stride, fx, fy) * tint[ch] * a + dst[d] * (1 - a);
@@ -112,7 +113,7 @@ const AtlasSpriteRaster = (() => {
       }
     }
   }
-  function renderBackground(ctx, width, height, viewWidth, viewHeight, layers, src) {
+  function renderBackground(ctx, width, height, viewWidth, viewHeight, layers, src, transparent = false) {
     // Default live quality in ScreenConfig, with the aspect correction in BaseLiveController.
     const bh = Math.max(1, Math.floor(Math.min(height, 1080, Math.max(560, height * 0.6))));
     const bw = Math.max(1, Math.round((bh * width) / height));
@@ -143,7 +144,10 @@ const AtlasSpriteRaster = (() => {
         const i = (iy * bw + xs[x]) * 4,
           j = xs[x] < bw - 1 ? i + 4 : i;
         for (let ch = 0; ch < 3; ch++) result.data[d + ch] = lerp(dst, i + ch, j + ch, stride, xf[x], fy);
-        result.data[d + 3] = 255;
+        const alpha = transparent ? lerp(dst, i + 3, j + 3, stride, xf[x], fy) : 255;
+        result.data[d + 3] = alpha;
+        if (alpha > 0 && alpha < 255)
+          for (let ch = 0; ch < 3; ch++) result.data[d + ch] *= 255 / alpha;
       }
     }
     ctx.putImageData(result, 0, 0);
@@ -162,7 +166,7 @@ const AtlasSpriteRaster = (() => {
     stripContext.drawImage(c.canvas, x, y, width, height, 0, 0, width, height);
     return stripContext.getImageData(0, 0, width, height);
   }
-  function pairStrip(c, img, rect, left, right, previousStrips) {
+  function pairStrip(c, img, rect, left, right, previousStrips, compositable = false) {
     if (img.complete === false || left.x === right.x) return;
     const { width: iw, height: ih, data } = texture(img);
     const tr = c.getTransform();
@@ -180,7 +184,7 @@ const AtlasSpriteRaster = (() => {
     if (width <= 0 || height <= 0) return;
     const rightEdge = x + width, bottom = y + height;
     // The stage starts opaque. Only earlier pair strips can have reduced its alpha.
-    const opaque = previousStrips && !previousStrips.some(box =>
+    const opaque = compositable || previousStrips && !previousStrips.some(box =>
       x < box.right && rightEdge > box.x && y < box.bottom && bottom > box.y);
     previousStrips?.push({ x, y, right: rightEdge, bottom });
     const dest = opaque ? stripContext.createImageData(width, height * 2) : readStrip(c, x, y, width, height);
@@ -230,9 +234,11 @@ const AtlasSpriteRaster = (() => {
     c.save();
     c.resetTransform();
     c.drawImage(stripCanvas, 0, 0, width, height, x, y, width, height);
-    c.globalCompositeOperation = 'destination-out';
-    c.drawImage(stripCanvas, 0, height, width, height, x, y, width, height);
+    if (!compositable) {
+      c.globalCompositeOperation = 'destination-out';
+      c.drawImage(stripCanvas, 0, height, width, height, x, y, width, height);
+    }
     c.restore();
   }
   return { renderBackground, pairStrip, invalidate: img => textures.delete(img) };
-})();
+}

@@ -1,5 +1,5 @@
 // Atlas scene in the original player's canvas. Coordinates below use a 1080-high reference stage.
-const AtlasScene = (() => {
+function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRaster, offline) {
   const W = 1920,
     H = 1080,
     mid = 960,
@@ -38,6 +38,7 @@ const AtlasScene = (() => {
   let view = { left: 0, top: 0, right: W, bottom: H };
   let draftTexture = null, movingSlot = false;
   function requestDraw() {
+    if (offline) return;
     if (!redraw)
       redraw = requestAnimationFrame(() => {
         redraw = 0;
@@ -135,7 +136,7 @@ const AtlasScene = (() => {
     revision++;
     bgCache = null;
     stopSounds();
-    if (mode === 'live' && isPlaying && !isSeeking) AtlasLiveAudio.refresh(audioScore());
+    if (!offline && mode === 'live' && isPlaying && !isSeeking) AtlasLiveAudio.refresh(audioScore());
     requestDraw();
   }
   function setProject(next, url, reset = false) {
@@ -157,6 +158,7 @@ const AtlasScene = (() => {
     requestDraw();
   }
   function image(path) {
+    if (offline) return offline.images.get(path);
     if (path?.startsWith('builtin:')) {
       if (!builtinImages.has(path)) {
         const img = new Image();
@@ -180,7 +182,7 @@ const AtlasScene = (() => {
     return img.complete && img.naturalWidth ? img : null;
   }
   function stopSounds() {
-    AtlasLiveAudio.clear();
+    if (!offline) AtlasLiveAudio.clear();
     lastTime = null;
   }
   function sound(key) {
@@ -295,7 +297,7 @@ const AtlasScene = (() => {
     return true;
   }
   function recordHit(c, key, left, top, w, h, p, unit, unitY = unit, positionMatrix) {
-    if (key && owners.has(key)) {
+    if (!offline && key && owners.has(key)) {
       const matrix = c.getTransform();
       const corners = [
         [left, top],
@@ -389,7 +391,7 @@ const AtlasScene = (() => {
       bgCache = document.createElement('canvas');
       bgCache.width = bw;
       bgCache.height = bh;
-      const b = bgCache.getContext('2d');
+      const b = bgCache.getContext('2d', offline ? {willReadFrequently:true} : undefined);
       b.fillStyle = '#000';
       b.fillRect(0, 0, bw, bh);
       // Background2DView falls back to the prefab if a custom composition has no drawable planes.
@@ -410,6 +412,22 @@ const AtlasScene = (() => {
     c.drawImage(bgCache, view.left, view.top, vw, vh);
     c.fillStyle = 'rgba(0,0,0,' + bgDim / 100 + ')';
     c.fillRect(view.left, view.top, vw, vh);
+  }
+  function offlineBackdrop(c, width, height, layer) {
+    const jacket = layer === 'jacket';
+    const vw = view.right - view.left, vh = view.bottom - view.top;
+    const custom = background?.layers?.some(l => l.type === 'jacket' ? offline.jacket : image(l.file));
+    const planes = custom ? background.layers : atlasJacketScene;
+    // The prefab sandwiches the two jacket faces between the window and its glass.
+    const selected = planes.filter((l, i) =>
+      (custom ? l.type === 'jacket' : i > 0 && i < planes.length - 1) === jacket);
+    AtlasSpriteRaster.renderBackground(c, width, height, vw, vh, selected,
+      l => l.type === 'jacket' ? offline.jacket : image(l.file), jacket);
+    if (offline.bgDim) {
+      c.globalCompositeOperation = 'source-atop';
+      c.fillStyle = 'rgba(0,0,0,' + offline.bgDim / 100 + ')';
+      c.fillRect(view.left, view.top, vw, vh);
+    }
   }
   const farY = H / 2 - 5.46 * ppu;
   function point(lane, progress) {
@@ -437,10 +455,18 @@ const AtlasScene = (() => {
       c.fillRect(left, judgeY - 3, right - left, 6);
     }
   }
+  function approachDuration() {
+    const speed = offline ? offline.scrollSpeed : scrollSpeed;
+    return 1000 * (0.35 + 3.65 * (1 - Math.min(1, Math.max(0, (speed - 1) / 11))) ** 1.31);
+  }
+  function approach(before, span, speed) {
+    const raw = 1 - Math.max(0, before) * Math.abs(speed) / span;
+    return raw >= 0 && speed !== 0 ? 1.06 ** ((Math.min(raw, 2) - 1) * 45) : 0;
+  }
   function notePos(n, t, now, span, lane, width) {
-    const speed = chart?.atlasScroll ? chart.atlasScroll(now, t) * (n.speedRatio ?? 1) : 1;
-    const raw = 1 - (Math.max(0, t - now) * Math.abs(speed)) / span;
-    const p = raw >= 0 && speed !== 0 ? Math.pow(1.06, (Math.min(raw, 2) - 1) * 45) : 0;
+    const scroll = n.scroll || chart?.atlasScroll;
+    const speed = scroll ? scroll(now, t) * (n.speedRatio ?? 1) : 1;
+    const p = approach(t - now, span, speed);
     const [targetX] = point(lane + width / 2, 1);
     const sx = speed < 0 ? 2 * targetX - mid : mid,
       sy = speed < 0 ? 2 * judgeY - farY : farY;
@@ -448,6 +474,7 @@ const AtlasScene = (() => {
     return { x: sx + (targetX - sx) * p, y: sy + (judgeY - sy) * p, w: unit * width, unit, p };
   }
   function noteKey(n) {
+    if (n.damage) return 'notes.notes_damage';
     if (n.category === 2) return 'notes.notes_long_among' + (n.critical ? '_crtcl' : '');
     const friction = [4, 6, 8].includes(n.category) || n.kind === 'trace';
     if (friction) return 'notes.notes_' + (n.critical ? 5 : n.category === 8 ? 6 : 4);
@@ -483,7 +510,7 @@ const AtlasScene = (() => {
         const sheet = document.createElement('canvas');
         sheet.width = band.base.width;
         sheet.height = band.base.height * 2;
-        const g = sheet.getContext('2d');
+        const g = sheet.getContext('2d', offline ? {willReadFrequently:true} : undefined);
         for (let i = 3; i < band.active.data.length; i += 4) band.active.data[i] = band.base.data[i];
         g.putImageData(band.base, 0, 0);
         g.putImageData(band.active, 0, band.base.height);
@@ -506,12 +533,13 @@ const AtlasScene = (() => {
     return band.canvas;
   }
   function laneProgress(lineType, f) {
+    if (lineType === 'sineInOut') return (1 - Math.cos(Math.PI * f)) / 2; // NextRUSH sine in/out
     return lineType === 2 ? f * f : lineType === 1 ? 1 - (1 - f) ** 2 : f;
   }
   const solidBand = document.createElement('canvas');
   solidBand.width = 1;
   solidBand.height = 2;
-  const solidContext = solidBand.getContext('2d');
+  const solidContext = solidBand.getContext('2d', offline ? {willReadFrequently:true} : undefined);
   solidContext.fillStyle = '#fff';
   solidContext.fillRect(0, 0, 1, 2);
   const white = [1, 1, 1, 1], guideGreen = [97/255, 223/255, 195/255, 129/255],
@@ -613,6 +641,7 @@ const AtlasScene = (() => {
     if (!mesh) c.restore();
   }
   const noteTextures = new WeakMap();
+  const headExtents = new WeakMap();
   const projectedHeads = new WeakMap();
   function drawProjectedHead(c, texture, x, top, w, h, qTop, qBottom) {
     // q changes linearly down the note. Bake its width change in reference pixels;
@@ -624,7 +653,7 @@ const AtlasScene = (() => {
       const sheet = document.createElement('canvas');
       sheet.width = Math.ceil(texture.width * maxQ) + 2;
       sheet.height = texture.height;
-      const g = sheet.getContext('2d');
+      const g = sheet.getContext('2d', offline ? {willReadFrequently:true} : undefined);
       for (let row = 0; row < sheet.height; row++) {
         const q = qTop + (qBottom - qTop) * (row + 0.5) / sheet.height;
         const width = texture.width * q;
@@ -641,7 +670,7 @@ const AtlasScene = (() => {
     c.restore();
     return true;
   }
-  function noteHead(c, key, x, y, width, p) {
+  function noteHead(c, key, x, y, width, p, measure = false) {
     const v = slots.get(key),
       img = image(v?.file);
     if (!img) return false;
@@ -654,17 +683,18 @@ const AtlasScene = (() => {
       cache = new Map();
       noteTextures.set(img, cache);
     }
-    const id = [...r, width].join(',');
+    const density = offline && !measure ? Math.max(1, Math.min(2, Math.ceil(c.getTransform().d))) : 1;
+    const id = [...r, width, density].join(',');
     if (!cache.has(id)) {
       const surface = document.createElement('canvas');
-      surface.width = Math.min(4096, Math.max(1, Math.ceil(nominalWidth)));
-      surface.height = 186;
+      surface.width = Math.min(4096, Math.max(1, Math.ceil(nominalWidth * density)));
+      surface.height = nominalHeight * density;
       const edge = (r[2] * 100) / 354,
-        caps = Math.min(100, surface.width / 2);
-      const g = surface.getContext('2d');
-      g.drawImage(img, r[0], r[1], edge, r[3], 0, 0, caps, 186);
-      g.drawImage(img, r[0] + edge, r[1], r[2] - 2 * edge, r[3], caps, 0, surface.width - 2 * caps, 186);
-      g.drawImage(img, r[0] + r[2] - edge, r[1], edge, r[3], surface.width - caps, 0, caps, 186);
+        caps = Math.min(100 * density, surface.width / 2);
+      const g = surface.getContext('2d', offline ? {willReadFrequently:true} : undefined);
+      g.drawImage(img, r[0], r[1], edge, r[3], 0, 0, caps, surface.height);
+      g.drawImage(img, r[0] + edge, r[1], r[2] - 2 * edge, r[3], caps, 0, surface.width - 2 * caps, surface.height);
+      g.drawImage(img, r[0] + r[2] - edge, r[1], edge, r[3], surface.width - caps, 0, caps, surface.height);
       if (cache.size >= 128) cache.clear();
       cache.set(id, surface);
     }
@@ -680,6 +710,33 @@ const AtlasScene = (() => {
       top = cy - size[1] * sy * (1 - pivot[1]);
     const qSpan = nominalHeight * sy / (ppu * 8.42);
     const qTop = 1 - (1 - pivot[1]) * qSpan - (v.position?.[1] || 0) * 1.19 / 8.42;
+    if (measure) {
+      let rows = headExtents.get(texture);
+      if (!rows) {
+        const g = texture.getContext('2d'), w = texture.width, h = texture.height;
+        const pixels = g.getImageData(0, 0, w, h).data;
+        rows = [];
+        for (let row = 0; row < h; row++) {
+          let left = w, right = 0;
+          for (let col = 0; col < w; col++) if (pixels[4 * (row * w + col) + 3]) {
+            left = Math.min(left, col); right = col + 1;
+          }
+          if (left < right) rows.push([row / h, (row + 1) / h, left / w, right / w]);
+        }
+        headExtents.set(texture, rows);
+      }
+      let left = Infinity, right = -Infinity, low = Infinity, high = -Infinity;
+      for (const [v0, v1, u0, u1] of rows) {
+        for (const v of [v0, v1]) {
+          const q = Math.max(0.0001, qTop + qSpan * v);
+          const x0 = mid + (dx + size[0] * sx * u0) * q, x1 = mid + (dx + size[0] * sx * u1) * q;
+          left = Math.min(left, x0, x1); right = Math.max(right, x0, x1);
+          const y = top + size[1] * sy * v;
+          low = Math.min(low, y); high = Math.max(high, y);
+        }
+      }
+      return rows.length ? {left, right, top: low, bottom: high} : null;
+    }
     if (!drawProjectedHead(c, texture, dx + size[0] * sx / 2, top,
       size[0] * sx, size[1] * sy, qTop, qTop + qSpan)) {
       drawHeadRows(c, texture, size, sx, sy, pivot, v, dx, top);
@@ -699,10 +756,10 @@ const AtlasScene = (() => {
       last = Math.min(c.canvas.height, Math.round(deviceTop + height));
     for (let row = first; row < last; row++) {
       const f = Math.max(0, Math.min(1, (row + 0.5 - deviceTop) / height));
-      const ly = ((1 - pivot[1] - f) * texture.height * sy) / ppu + (v.position?.[1] || 0) * 1.19;
+      const ly = ((1 - pivot[1] - f) * 186 * sy) / ppu + (v.position?.[1] || 0) * 1.19;
       const q = Math.max(0.0001, 1 - ly / 8.42);
-      const sh = Math.min(186, 186 / height),
-        srcY = Math.max(0, Math.min(186 - sh, f * 186 - sh / 2));
+      const sh = Math.min(texture.height, texture.height / height),
+        srcY = Math.max(0, Math.min(texture.height - sh, f * texture.height - sh / 2));
       c.drawImage(
         texture,
         0,
@@ -816,7 +873,7 @@ const AtlasScene = (() => {
       end.y -= position[1] * end.unit;
       end.h = 0.4 * ppu * end.p * scale[1];
     }
-    AtlasSpriteRaster.pairStrip(c, img, r, left, right, previousStrips);
+    AtlasSpriteRaster.pairStrip(c, img, r, left, right, previousStrips, Boolean(offline));
     const x = Math.min(left.x, right.x),
       y = Math.min(left.y - left.h / 2, right.y - right.h / 2);
     recordHit(
@@ -863,9 +920,14 @@ const AtlasScene = (() => {
       c.restore();
     }
   }
-  function hud(c, count, total, elapsed, now) {
+  function hud(c, count, total, elapsed, now, layer) {
     count += chart?.atlasGridCount?.(now) || 0;
     total += chart?.atlasGridTotal || 0;
+    if (layer !== 'combo') drawHud(c, count, total);
+    if (layer === 'hud' || autoJudgment === 'auto' || !count) return;
+    drawCombo(c, count, elapsed, now);
+  }
+  function drawHud(c, count, total) {
     const points = Math.floor((count * 1000000 + Math.floor(total / 2)) / Math.max(1, total));
     const score = String(points).padStart(8, '0');
     const sl = slots.get('hud.score.layout'),
@@ -946,7 +1008,8 @@ const AtlasScene = (() => {
       sprite(c, 'hud.auto.label', view.right, view.bottom);
       return;
     }
-    if (!count) return;
+  }
+  function drawCombo(c, count, elapsed, now) {
     const [cx, cy] = transform(comboLayout, mid, H / 2, [671.436, 84.996]);
     c.save();
     c.translate(cx, cy);
@@ -1081,6 +1144,7 @@ const AtlasScene = (() => {
   const randomWord = new Uint32Array(1);
   let frameNumber = 0;
   function burstSeed(note, now) {
+    if (offline) return offline.seeds.get(note);
     let burst = burstSeeds.get(note);
     // Roll once per actual crossing, including a replay. A paused redraw or
     // a seek samples the existing burst at the requested age.
@@ -1164,18 +1228,19 @@ const AtlasScene = (() => {
   // BaseLiveController waits 4s after Result; SoloLiveController then fades for 2s.
   const resultHold = 4000, finishFade = 2000;
   const resultDuration = resultDelay + resultHold + finishFade;
-  function previewResult(c, now, event) {
+  function previewResult(c, now, event, pass) {
     const elapsed = now - resultDelay;
     if (elapsed < 0) {
       resultCuePlayed = false;
       return;
     }
-    if (isSeeking || now >= resultDuration) resultCuePlayed = true;
+    if (offline || isSeeking || now >= resultDuration) resultCuePlayed = true;
     else if (isPlaying && !resultCuePlayed) {
       resultSound(event);
       resultCuePlayed = true;
     }
-    result(c, elapsed, event);
+    if (pass === 'add') c.globalCompositeOperation = 'destination-out';
+    result(c, elapsed, event, pass);
     if (elapsed > resultHold) {
       const t = Math.min(1, (elapsed - resultHold) / finishFade);
       c.save();
@@ -1185,7 +1250,7 @@ const AtlasScene = (() => {
       c.restore();
     }
   }
-  function result(c, t, event) {
+  function result(c, t, event, pass) {
     const stem = 'resultFx.' + event, clip = atlasResultClips[event];
     const fade = Math.min(1, t / backdropFade);
     c.save();
@@ -1224,7 +1289,7 @@ const AtlasScene = (() => {
     for (const chain of resultTrees.get(event)) {
       const renderer = chain.at(-1);
       const active = renderer.active?.findLast(([time]) => time <= seconds);
-      if (active && !active[1]) continue;
+      if ((active && !active[1]) || (renderer.additive && pass === 'over')) continue;
       c.save();
       for (const n of chain) {
         c.translate(
@@ -1242,8 +1307,9 @@ const AtlasScene = (() => {
     c.restore();
   }
   function syncChart() {
-    if (chart === currentBeatmap) return;
-    chart = currentBeatmap;
+    const next = offline ? offline.chart : currentBeatmap;
+    if (chart === next) return;
+    chart = next;
     lastTime = null;
     const notes = chart?.atlasNotes || [];
     audioCues = null;
@@ -1280,7 +1346,7 @@ const AtlasScene = (() => {
     return { cues: audioCues, keys: audioKeys, slots, files: project.files };
   }
   function displayLead(n, time, span, backward) {
-    return chart?.atlasDisplayLead?.(time, span, n.speedRatio ?? 1, backward) ?? span;
+    return (n.displayLead || chart?.atlasDisplayLead)?.(time, span, n.speedRatio ?? 1, backward) ?? span;
   }
   // A balanced tree over chart order indexes each visual's display interval.
   // Descending traversal preserves draw order and skips whole subtrees, including
@@ -1317,11 +1383,11 @@ const AtlasScene = (() => {
     }
     return lo;
   }
-  function draw(c, width, height, now) {
+  function draw(c, width, height, now, layer, effectPass, resultType) {
     if (!project || !width || !height) return;
     syncChart();
     frameNumber++;
-    AtlasNativeTimeline.observe(project, revision, now, mode, resultEvent, nativeFakePerfect(),
+    if (!offline) AtlasNativeTimeline.observe(project, revision, now, mode, resultEvent, nativeFakePerfect(),
       Boolean(draftTexture) || movingSlot);
     hits = [];
     const scale = Math.min(width / W, height / H),
@@ -1332,18 +1398,30 @@ const AtlasScene = (() => {
     c.scale(scale, scale);
     try {
       view = { left: -ox / scale, top: -oy / scale, right: W + ox / scale, bottom: H + oy / scale };
-      backdrop(c, width, height);
-      lanes(c);
+      if (offline) {
+        if (layer === 'background' || layer === 'jacket') {
+          offlineBackdrop(c, width, height, layer);
+          return;
+        }
+        if (layer === 'lane') { lanes(c); return; }
+      } else { backdrop(c, width, height); lanes(c); }
+      if (resultType) {
+        if (layer === 'result') previewResult(c, now, resultType, effectPass);
+        else if (layer === 'hud' || layer === 'combo') hud(c, events.length, events.length, Infinity, lastNoteEnd, layer);
+        return;
+      }
       if (mode === 'result') {
         hud(c, events.length, events.length, Infinity, lastNoteEnd);
         previewResult(c, now, resultEvent);
         return;
       }
       const sustaining = [];
-      const span =
-          1000 * (0.35 + 3.65 * Math.pow(1 - Math.min(1, Math.max(0, (scrollSpeed - 1) / 11)), 1.31)),
+      const span = approachDuration(),
         count = upper(events, now),
         last = events[count - 1];
+      const elapsed = last ? now - last.start : Infinity;
+      if (layer === 'hud' || layer === 'combo') { hud(c, count, events.length, elapsed, now, layer); return; }
+      if (layer === 'judgment') { drawJudgment(c, last, elapsed); return; }
       if (indexedSpan !== span) {
         if (visuals.length) indexVisuals(0, visuals.length, span);
         indexedSpan = span;
@@ -1354,17 +1432,20 @@ const AtlasScene = (() => {
       // NoteLineView emits each complete bar into the mesh in registration order.
       bodies.sort((a, b) => (a.hold?.start ?? a.start) - (b.hold?.start ?? b.start)
         || (a.hold?.id ?? 0) - (b.hold?.id ?? 0) || a.start - b.start);
-      const mesh = bodies.length > 0 && AtlasEffectSurface.beginHolds(c);
+      const mesh = (!layer || layer === 'holds') && bodies.length > 0 && AtlasEffectSurface.beginHolds(c);
       try {
         for (const n of bodies) {
-          body(c, n, now, span, mesh);
+          if (!layer || layer === 'holds') body(c, n, now, span, mesh);
           if (n.start <= now && (n.hold ? n.hold.active : !n.hidden && n.kind !== 'guide')) sustaining.push(n);
         }
       } finally {
         if (mesh) AtlasEffectSurface.endHolds(c);
       }
+      if (layer === 'holds') return;
+      const drawNotes = !layer || layer === 'notes';
+      const drawEffects = !layer || layer === 'effects';
       const previousStrips = c.globalAlpha === 1 && c.globalCompositeOperation === 'source-over' ? [] : null;
-      for (let j = 0; j < visible.length;) {
+      for (let j = 0; drawNotes && j < visible.length;) {
         const i = visible[j++], n = visuals[i];
         if (n.start < now) break;
         if (visuals[i - 1]?.start !== n.start && visuals[i + 1]?.start !== n.start) {
@@ -1383,10 +1464,9 @@ const AtlasScene = (() => {
         for (const member of chord) head(c, member, now, span);
         while (j < visible.length && visuals[visible[j]].start === n.start) j++;
       }
-      const elapsed = last ? now - last.start : Infinity;
       effectQueue.length = 0;
       const activeLanes = new Map();
-      for (let i = count - 1; i >= 0 && now - events[i].start < hitWindow + 1000 / effectFps; i--)
+      for (let i = count - 1; drawEffects && i >= 0 && now - events[i].start < hitWindow + 1000 / effectFps; i--)
         hit(events[i], now, activeLanes);
       for (const n of sustaining) {
         const owner = n.hold || n;
@@ -1408,32 +1488,40 @@ const AtlasScene = (() => {
           );
         }
         const elapsed = effectAge(start, now);
-        queueEffect(base + 'aura', center, elapsed, seed, { width, birthLane });
-        queueEffect(base + 'particles', center, elapsed, seed, { birthLane });
-        if (owner.category === 1 || owner.category == null)
+        if (drawEffects) {
+          queueEffect(base + 'aura', center, elapsed, seed, { width, birthLane });
+          queueEffect(base + 'particles', center, elapsed, seed, { birthLane });
+        }
+        if (drawNotes && (owner.category === 1 || owner.category == null))
           head(c, { ...n, category: owner.category, critical: owner.critical, kind: owner.kind, lane, width, start: now }, now, span);
       }
+      if (!drawEffects) return;
       c.save();
       try {
         effectQueue.sort((a, b) => a.order - b.order);
-        if (effectQueue.length) AtlasHitParticles.begin(c);
+        if (effectQueue.length && !AtlasHitParticles.begin(c, effectPass) && effectPass)
+          throw new Error('Layered particle output requires WebGL');
         for (const entry of effectQueue) entry.draw(c);
       } finally {
         AtlasHitParticles.end();
         c.restore();
         effectQueue.length = 0;
       }
-      if (last && elapsed <= 300) {
-        const pop = 1 - (1 - Math.min(1, elapsed / 50)) ** 3;
-        const anchorY = H / 2 + 1.17 * ppu;
-        // JudgmentView scales each renderer around its own pivot, after positioning it.
-        sprite(c, previewJudgment(), mid, anchorY, { factor: pop });
-        if (judgmentCaptions.has(focused)) sprite(c, focused, mid, anchorY, { factor: pop });
-      }
+      if (offline) return;
+      drawJudgment(c, last, elapsed);
       hud(c, count, events.length, elapsed, now);
       lastTime = isPlaying && !isSeeking ? now : null;
     } finally {
       c.restore();
+    }
+  }
+  function drawJudgment(c, last, elapsed) {
+    if (last && elapsed <= 300) {
+      const pop = 1 - (1 - Math.min(1, elapsed / 50)) ** 3;
+      const anchorY = H / 2 + 1.17 * ppu;
+      // JudgmentView scales each renderer around its own pivot, after positioning it.
+      sprite(c, previewJudgment(), mid, anchorY, { factor: pop });
+      if (judgmentCaptions.has(focused)) sprite(c, focused, mid, anchorY, { factor: pop });
     }
   }
   function pick(px, py, w, h) {
@@ -1471,6 +1559,41 @@ const AtlasScene = (() => {
   }
   return {
     draw,
+    geometry() {
+      const span = approachDuration();
+      return Object.freeze({ vanishingPoint: Object.freeze({x: mid, y: farY}), judgeY, laneWidth,
+        laneCount: 12, approachMs: span, approach: before => approach(before, span, 1) });
+    },
+    notePose(n, time) {
+      syncChart();
+      const span = approachDuration();
+      let at = n.start, lane = n.lane, width = n.width, segment = n;
+      if (time > at && n.holdRole === 'head' && n.hold?.active && n.category === 1 &&
+          time < n.hold.segments.at(-1).end) {
+        segment = n.hold.segments[Math.max(0, upper(n.hold.segments, time) - 1)];
+        const k = laneProgress(segment.lineType, (time - segment.start) / (segment.end - segment.start));
+        lane = segment.lane + k * (segment.endLane - segment.lane);
+        width = segment.width + k * (segment.endWidth - segment.width);
+        at = time;
+      }
+      const p = notePos(n, at, time, span, lane, width);
+      const key = noteKey(n);
+      let bounds;
+      if (p.p && n.category !== 2) bounds = noteHead(null, key, p.x, p.y, width, p.p, true);
+      else if (p.p) {
+        const v = slots.get(key), ref = atlasBuiltinSprites['v' + builtin.notes + ':' + key];
+        const [w, h] = (v?.size || ref.rect.slice(2)).map((s, i) => s * (v?.scale?.[i] ?? 1) * p.p);
+        const pivot = v?.pivot || [0.5, 0.5];
+        const left = p.x + (v?.position?.[0] || 0) * p.unit - w * pivot[0];
+        const top = p.y - (v?.position?.[1] || 0) * p.unit - h * (1 - pivot[1]);
+        bounds = {left, top, right: left + w, bottom: top + h};
+      }
+      return { x: bounds ? (bounds.left + bounds.right) / 2 : p.x,
+        y: bounds ? (bounds.top + bounds.bottom) / 2 : p.y,
+        anchorX: p.x, anchorY: p.y, width: p.w, scale: p.p, bounds: bounds || null,
+        visible: Boolean(bounds && bounds.right > 0 && bounds.left < W && bounds.bottom > 0 && bounds.top < H &&
+          n.category !== 12 && time <= at && time >= at - displayLead(n, at, span, true)) };
+    },
     pick,
     moveSlot,
     image,
@@ -1501,5 +1624,4 @@ const AtlasScene = (() => {
     },
     source: key => owners.get(key)
   };
-})();
-window.AtlasScene = AtlasScene;
+}

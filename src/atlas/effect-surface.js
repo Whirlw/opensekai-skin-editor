@@ -1,5 +1,5 @@
 // Share one WebGL context and vertex buffer for the hold mesh and the ordered particle pass.
-const AtlasEffectSurface = (() => {
+function createAtlasEffectSurface() {
   let renderer,
     attempted = false,
     target,
@@ -7,7 +7,7 @@ const AtlasEffectSurface = (() => {
     textures = new WeakMap();
   const capacity = 512, stride = 13;
   const vertices = new Float32Array(capacity * 4 * stride);
-  let count = 0, batchTexture;
+  let count = 0, batchTexture, exportPass, additiveBatch;
   function create() {
     const canvas = document.createElement('canvas');
     const gl = canvas.getContext('webgl', {
@@ -141,7 +141,7 @@ const AtlasEffectSurface = (() => {
     gl.viewport(0, 0, w, h);
     return true;
   }
-  function begin(c, focal) {
+  function begin(c, focal, pass) {
     if (!prepare(c)) return false;
     const { gl, uniforms } = renderer;
     const w = c.canvas.width, h = c.canvas.height;
@@ -157,6 +157,18 @@ const AtlasEffectSurface = (() => {
       1 - (2 * (960 * b + 540 * d + f)) / h,
       1
     ]);
+    exportPass = pass;
+    if (pass) {
+      // For compositing, normal paint and additive light have separate transparent targets.
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      target = c;
+      additiveBatch = null;
+      batchTexture = null;
+      count = 0;
+      drewEffects = false;
+      return true;
+    }
     // Include the existing scene so additive RGB can exceed alpha without an intermediate
     // Canvas2D premultiplication. The final composite is copied back only once per frame.
     gl.bindTexture(gl.TEXTURE_2D, renderer.background);
@@ -182,8 +194,11 @@ const AtlasEffectSurface = (() => {
     if (!target) return;
     const c = target;
     target = null;
-    if (!renderer || !drewEffects) return;
+    if (!renderer) return;
     flush();
+    renderer.gl.blendFunc(renderer.gl.ONE, renderer.gl.ONE_MINUS_SRC_ALPHA);
+    exportPass = null;
+    if (!drewEffects) return;
     c.save();
     c.resetTransform();
     c.globalAlpha = 1;
@@ -194,8 +209,20 @@ const AtlasEffectSurface = (() => {
   function draw(c, src, origin, dx, down, uv) {
     if (!renderer || c !== target) return false;
     const img = src.img;
+    let opacity = src.opacity ?? (c.globalCompositeOperation === 'lighter' ? -c.globalAlpha : c.globalAlpha);
+    const additive = opacity < 0;
+    if (exportPass === 'over' && additive) return true;
+    if (exportPass === 'add') {
+      // A later normal sprite attenuates earlier light in exactly the same draw order.
+      if (additiveBatch !== additive) {
+        flush();
+        const { gl } = renderer;
+        gl.blendFunc(additive ? gl.ONE : gl.ZERO, additive ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
+        additiveBatch = additive;
+      }
+      opacity = Math.abs(opacity);
+    }
     selectTexture(img);
-    const opacity = src.opacity ?? (c.globalCompositeOperation === 'lighter' ? -c.globalAlpha : c.globalAlpha);
     drewEffects = true;
     const iw = img.naturalWidth || img.width,
       ih = img.naturalHeight || img.height;
@@ -299,5 +326,12 @@ const AtlasEffectSurface = (() => {
     if (texture) renderer?.gl.deleteTexture(texture);
     textures.delete(img);
   }
-  return { begin, end, draw, beginHolds, holdStrip, endHolds, invalidate, active: c => !!renderer && target === c };
-})();
+  function dispose() {
+    renderer?.gl.getExtension('WEBGL_lose_context')?.loseContext();
+    renderer = null;
+    target = null;
+    attempted = true;
+    textures = new WeakMap();
+  }
+  return { dispose, begin, end, draw, beginHolds, holdStrip, endHolds, invalidate, active: c => !!renderer && target === c };
+}

@@ -54,3 +54,7 @@ npm run serve
 编辑器改编自 osu!mania 皮肤编辑器，打歌预览参考 OpenSekai Atlas 的绘制实现。[原编辑器](https://github.com/BJZM/osu-mania-skin-editor) · [OpenSekai Atlas](https://github.com/Whirlw/opensekai-atlas)
 
 编辑器源码采用 MIT 许可。游戏素材和第三方组件的来源与许可见项目声明。[MIT 许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
+
+## 无界面打歌渲染器
+
+运行 `npm run build:live` 可构建供其他网页导入的 `dist/live/atlas-live.js`、内置贴图与 PNG 序列示例。见[接口与分层合成说明](src/live/README.md)。
