@@ -24,7 +24,7 @@ const AtlasScene = (() => {
     hits = [],
     redraw = 0;
   let chart,
-    events = [],
+    events = [], audioCues, audioKeys,
     visuals = [],
     enters, earliest, latest,
     indexedSpan = 0,
@@ -135,6 +135,7 @@ const AtlasScene = (() => {
     revision++;
     bgCache = null;
     stopSounds();
+    if (mode === 'live' && isPlaying && !isSeeking) AtlasLiveAudio.refresh(audioScore());
     requestDraw();
   }
   function setProject(next, url, reset = false) {
@@ -1175,6 +1176,7 @@ const AtlasScene = (() => {
     chart = currentBeatmap;
     lastTime = null;
     const notes = chart?.atlasNotes || [];
+    audioCues = null;
     events = notes.filter(n => !n.hidden);
     lastNoteEnd = events.reduce((end, note) => Math.max(end, note.end, note.start), 0);
     indexedSpan = 0;
@@ -1182,6 +1184,30 @@ const AtlasScene = (() => {
     enters = new Float64Array(visuals.length);
     earliest = new Float64Array(visuals.length);
     latest = new Float64Array(visuals.length);
+  }
+  function audioScore() {
+    syncChart();
+    if (!audioCues) {
+      const cues = [];
+      for (const n of chart?.atlasNotes || []) {
+        if (!n.hidden) {
+          const base = n.kind === 'flick' ? 'flick' : n.kind === 'trace' ? 'trace'
+            : n.category === 2 ? 'connect' : 'perfect';
+          const key = n.critical ? (base === 'perfect' ? 'critical' : base + 'Critical') : base;
+          cues.push({ key: 'audio.' + key, start: n.start / 1000 });
+        }
+        const hold = n.hold || n;
+        if (hold.start !== n.start || hold.category === 7 || !(n.hold ? hold.active : !n.hidden && n.kind !== 'guide')) continue;
+        const end = n.hold ? hold.segments.at(-1).end : n.end;
+        if (end > n.start) cues.push({
+          key: 'audio.' + (hold.kind === 'trace' ? 'trace' : 'long') + (hold.critical ? 'Critical' : ''),
+          start: n.start / 1000, end: end / 1000
+        });
+      }
+      audioCues = cues.sort((a, b) => a.start - b.start);
+      audioKeys = [...new Set(cues.map(cue => cue.key))];
+    }
+    return { cues: audioCues, keys: audioKeys, slots, files: project.files };
   }
   function displayLead(n, time, span, backward) {
     return chart?.atlasDisplayLead?.(time, span, n.speedRatio ?? 1, backward) ?? span;
@@ -1330,22 +1356,6 @@ const AtlasScene = (() => {
         if (judgmentCaptions.has(focused)) sprite(c, focused, mid, anchorY, { factor: pop });
       }
       hud(c, count, events.length, elapsed, now);
-      if (isPlaying && !isSeeking && lastTime !== null && now >= lastTime && now - lastTime < 250) {
-        for (let i = upper(events, lastTime); i < count; i++) {
-          const n = events[i],
-            base =
-              n.kind === 'flick'
-                ? 'flick'
-                : n.kind === 'trace'
-                  ? 'trace'
-                  : n.category === 2
-                    ? 'connect'
-                    : 'perfect';
-          const key = n.critical ? (base === 'perfect' ? 'critical' : base + 'Critical') : base;
-          sound('audio.' + key);
-        }
-      }
-      if (isPlaying && !isSeeking) AtlasLiveAudio.loop(sustaining.map(n => n.hold || n).filter(n => n.category !== 7), now, slots, project.files);
       lastTime = isPlaying && !isSeeking ? now : null;
     } finally {
       c.restore();
@@ -1396,6 +1406,7 @@ const AtlasScene = (() => {
     selection,
     preset,
     stopSounds,
+    audioScore,
     nativeFakePerfect,
     resultDuration,
     seekResult(ms) { resultCuePlayed = ms >= resultDelay; },

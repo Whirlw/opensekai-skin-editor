@@ -973,10 +973,6 @@ function initStartupActionsUI() {
 // transport.js - 播放、暂停、进度拖动、音量与倍速控制
 // ============================================================================
 
-// Chromium 在暂停后恢复播放时，会按音频输出管线延迟把 audio.currentTime
-// 向前对齐一小段。记录暂停时的位置，并在 play 事件中抵消这一次前跳。
-let resumePlaybackPosition = null;
-
 const songRange = ui.progressRange;
 const resultRange = document.getElementById('resultProgressRange');
 let chartEndSeconds = 0;
@@ -998,7 +994,7 @@ function resetSceneTransport(result) {
   cancelAnimationFrame(seekRafId);
   seekRafId = null;
   isSeeking = false;
-  clearResumePlaybackPosition();
+  AtlasLiveAudio.stop();
   audio.pause();
   if (audio.currentTime) audio.currentTime = 0;
   songRange.hidden = result;
@@ -1007,107 +1003,67 @@ function resetSceneTransport(result) {
   ui.progressRange.disabled = !isStartupWorkspaceReady();
   resultRange.max = AtlasScene.resultDuration / 1000;
   songRange.value = resultRange.value = 0;
-  setClock(result || !audioBlobUrl ? 0 : null, isPlaying);
+  setClock(0, false);
   displayProgress(0);
   if (isPlaying) playAudioAndBeatmap();
 }
 function seekPlayback(seconds) {
-  if (ui.progressRange === resultRange) {
-    setClock(seconds, isPlaying);
-    AtlasScene.seekResult(seconds * 1000);
-  } else if (!audioBlobUrl) {
-    setClock(seconds, isPlaying);
-  } else if (Number.isFinite(audio.duration) && seconds >= audio.duration) {
-    audio.pause();
-    audio.currentTime = audio.duration;
-    setClock(seconds, isPlaying);
-  } else {
-    setClock(null, false);
-    audio.currentTime = seconds;
-  }
-}
-
-function rememberResumePlaybackPosition() {
-  const position = audio.currentTime;
-  resumePlaybackPosition = Number.isFinite(position) && position >= 0 ? position : null;
-}
-
-function clearResumePlaybackPosition() {
-  resumePlaybackPosition = null;
+  AtlasLiveAudio.stop();
+  audio.pause();
+  setClock(seconds, false);
+  if (ui.progressRange === resultRange) AtlasScene.seekResult(seconds * 1000);
+  if (isPlaying && !isSeeking) playAudioAndBeatmap();
 }
 
 function getPlaybackTimeSeconds() {
-  if (clockPosition !== null) {
-    const delta = clockStartedAt === null ? 0 : (performance.now() - clockStartedAt) / 1000;
-    return Math.min(durationSeconds(), clockPosition + delta);
-  }
-  if (isPlaying && resumePlaybackPosition !== null) {
-    return resumePlaybackPosition;
-  }
-  return audio.currentTime;
+  const live = window.AtlasLiveAudio?.position();
+  if (live != null) return Math.min(durationSeconds(), live);
+  if (clockPosition === null) return audio.currentTime;
+  const delta = clockStartedAt === null ? 0 : (performance.now() - clockStartedAt) / 1000;
+  return Math.min(durationSeconds(), clockPosition + delta);
 }
 
-audio.addEventListener('play', () => {
-  if (resumePlaybackPosition === null || !Number.isFinite(audio.currentTime)) return;
-
-  const position = resumePlaybackPosition;
-  resumePlaybackPosition = null;
-  if (audio.currentTime > position + 0.005) {
-    try {
-      audio.currentTime = position;
-    } catch (_) {}
-  }
-});
-
 function playAudioAndBeatmap() {
-  if (!currentBeatmap) return;
-  if (!isStartupWorkspaceReady()) {
-    return;
-  }
+  if (!currentBeatmap || !isStartupWorkspaceReady()) return;
   cancelAnimationFrame(animationId);
-  animationId = null;
-
-  // 状态立即更新为播放中，画面循环立即启动，确保拖拽后无论 Promise 状态如何均能立刻开始播放
-  if (!isPlaying && ui.progressRange === resultRange && getPlaybackTimeSeconds() >= durationSeconds()) {
-    seekPlayback(0);
-    displayProgress(0);
+  const result = ui.progressRange === resultRange;
+  let seconds = getPlaybackTimeSeconds();
+  if (!isPlaying && seconds >= durationSeconds()) {
+    seconds = 0;
+    if (result) AtlasScene.seekResult(0);
   }
   isPlaying = true;
-
   setPlayPauseUi(true);
   animationId = requestAnimationFrame(drawFrame);
-  if (clockPosition !== null) {
-    if (clockStartedAt === null) clockStartedAt = performance.now();
+  if (result) {
+    setClock(seconds, true);
     return;
   }
-  try {
-    const p = audio.play();
-    if (p && typeof p.then === 'function') {
-      p.catch(err => {
-        console.warn('音频播放反馈:', err.name, err.message);
-        if (err.name === 'NotAllowedError' && clockPosition === null) {
-          isPlaying = false;
-          setPlayPauseUi(false);
-          cancelAnimationFrame(animationId);
-          animationId = null;
-          drawFrame();
-        }
-      });
+  audio.pause();
+  setClock(seconds, false);
+  // Streaming fallback for media formats that the device can play but cannot decode to PCM.
+  const fallback = () => {
+    if (!audioBlobUrl || seconds >= audio.duration) {
+      setClock(seconds, true);
+      return;
     }
-  } catch (e) {
-    console.warn('音频播放异常:', e);
-  }
+    setClock(null, false);
+    audio.currentTime = seconds;
+    void audio.play().catch(err => {
+      if (isPlaying && clockPosition === null && err.name !== 'AbortError') pauseAudioAndBeatmap();
+    });
+  };
+  if (!AtlasLiveAudio.start(seconds, AtlasScene.audioScore(), fallback)) fallback();
 }
 
 function pauseAudioAndBeatmap() {
-  try {
-    audio.pause();
-  } catch (_) {}
-  if (clockPosition !== null) setClock(getPlaybackTimeSeconds(), false);
-  else rememberResumePlaybackPosition();
+  const seconds = getPlaybackTimeSeconds();
+  audio.pause();
+  window.AtlasLiveAudio?.stop();
+  setClock(seconds, false);
   window.AtlasScene?.stopSounds();
   isPlaying = false;
-  displayProgress(getPlaybackTimeSeconds());
+  displayProgress(seconds);
   setPlayPauseUi(false);
   cancelAnimationFrame(animationId);
   animationId = null;
@@ -1145,14 +1101,15 @@ let seekRafId = null;
 function startSeeking() {
   if (!currentBeatmap) return;
   if (!isStartupWorkspaceReady()) return;
-  clearResumePlaybackPosition();
+  setClock(getPlaybackTimeSeconds(), false);
+  AtlasLiveAudio.stop();
+  audio.pause();
   window.AtlasScene?.stopSounds();
   isSeeking = true;
 }
 
 function stopSeeking() {
   if (!isSeeking) return;
-  clearResumePlaybackPosition();
   isSeeking = false;
   if (seekRafId) {
     cancelAnimationFrame(seekRafId);
@@ -1165,7 +1122,6 @@ function stopSeeking() {
 
   // Atlas authors scrub a paused frame to edit positions directly on the canvas.
   if (!isPlaying) drawFrame();
-  else playAudioAndBeatmap();
 }
 
 for (const slider of [songRange, resultRange]) {
@@ -1187,8 +1143,8 @@ for (const slider of [songRange, resultRange]) {
 window.addEventListener('pointerup', stopSeeking);
 window.addEventListener('pointercancel', stopSeeking);
 
-// 歌曲与音效使用两套独立音量状态。歌曲只写入 audio，
-// 音效通道由 AtlasLiveAudio 管理，互不影响静音状态。
+// Keep the streaming fallback and the Web Audio music bus on the same volume setting.
+audio.addEventListener('volumechange', () => window.AtlasLiveAudio?.volume());
 audio.volume = musicVolume;
 audio.muted = musicMuted;
 updateVolumeFill(musicVolume);

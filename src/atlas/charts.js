@@ -305,7 +305,7 @@ const AtlasCharts = (() => {
       }
     }
     if (isPlaying) pauseAudioAndBeatmap();
-    clearResumePlaybackPosition();
+    AtlasLiveAudio.setTrack(soundtrack);
     isSeeking = false;
     if (seekRafId) cancelAnimationFrame(seekRafId);
     seekRafId = null;

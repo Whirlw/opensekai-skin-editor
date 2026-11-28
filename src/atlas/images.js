@@ -46,5 +46,17 @@ const AtlasImages = (() => {
     };
     image.src = 'assets/atlas/' + name;
   }
-  return { ready: () => (local ? loadBundle() : Promise.resolve()), attach };
+  async function audioBytes(path) {
+    if (!local) {
+      try {
+        const response = await fetch('assets/atlas/' + path);
+        if (response.ok) return await response.arrayBuffer();
+      } catch { /* The portable bundle also covers cross-origin redirects. */ }
+    }
+    await loadBundle();
+    const data = globalThis.atlasOfflineAudio?.[path];
+    if (!data) throw new Error('找不到内置音效：' + path);
+    return Uint8Array.from(atob(data), c => c.charCodeAt(0)).buffer;
+  }
+  return { audioBytes, ready: () => (local ? loadBundle() : Promise.resolve()), attach };
 })();

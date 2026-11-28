@@ -1181,7 +1181,6 @@ test('结算场景独立播放，切回打歌不会补发结算期间的打击',
       input.dispatchEvent(new Event('change'));
     };
     let bursts = 0,
-      holds = 0,
       clears = 0;
     const cues = [];
     const audioMethods = { ...AtlasLiveAudio },
@@ -1193,9 +1192,10 @@ test('结算场景独立播放，切回打歌不会补发结算期间的打击',
         bursts++;
       };
       AtlasLiveAudio.one = key => cues.push(key);
-      AtlasLiveAudio.loop = notes => {
-        holds += notes.length;
-      };
+      // The scheduler owns live cues. Drawing another frame must never replay them.
+      const plan = AtlasScene.audioScore().cues;
+      const hold = plan.some(cue => cue.start === 0 && cue.end === 1 && cue.key === 'audio.long');
+      const tap = plan.some(cue => cue.start === 0.1 && cue.key === 'audio.perfect');
       AtlasLiveAudio.clear = () => {
         clears++;
         audioMethods.clear();
@@ -1203,9 +1203,9 @@ test('结算场景独立播放，切回打歌不会补发结算期间的打击',
       isPlaying = true;
       draw(50);
       draw(110);
-      const live = [bursts > 0, holds > 0, ...cues];
+      const live = [bursts > 0, hold, tap, ...cues];
       mode('result');
-      bursts = holds = 0;
+      bursts = 0;
       cues.length = 0;
       draw(160);
       draw(210);
@@ -1218,11 +1218,11 @@ test('结算场景独立播放，切回打歌不会补发结算期间的打击',
       draw(210);
       const sameBackdrop = frame === c.toDataURL();
       draw(1460);
-      const preview = [bursts, holds, ...cues];
+      const preview = [bursts, ...cues];
       cues.length = 0;
       mode('live');
       draw(285);
-      const resumed = [bursts > 0, holds > 0, ...cues];
+      const resumed = [bursts > 0, ...cues];
       draw(305);
       draw(1980);
       draw(2000);
@@ -1236,12 +1236,12 @@ test('结算场景独立播放，切回打歌不会补发结算期间的打击',
       mode('live');
     }
   });
-  expect(actual.live).toEqual([true, true, 'audio.perfect']);
-  expect(actual.preview).toEqual([0, 0, 'audio.clear']);
+  expect(actual.live).toEqual([true, true, true]);
+  expect(actual.preview).toEqual([0, 'audio.clear']);
   expect(actual.sameBackdrop).toBe(true);
-  expect(actual.resumed).toEqual([true, true]);
+  expect(actual.resumed).toEqual([true]);
   expect(actual.clears).toBeGreaterThanOrEqual(2);
-  expect(actual.cues).toEqual(['audio.perfect']);
+  expect(actual.cues).toEqual([]);
 });
 
 test('歌曲和结算分别归零，结算单次淡出并保持黑屏', async ({ page }) => {
