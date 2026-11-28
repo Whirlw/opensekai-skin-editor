@@ -151,7 +151,18 @@ const AtlasSpriteRaster = (() => {
   // NotePairLine uses SrcAlpha / OneMinusSrcAlpha for all four channels.
   // Canvas source-over uses a different alpha equation. Blend the strip in
   // framebuffer coordinates before its heads and the subsequent HUD are drawn.
-  function pairStrip(c, img, rect, left, right) {
+  const stripCanvas = document.createElement('canvas');
+  const stripContext = stripCanvas.getContext('2d', { willReadFrequently: true });
+  function readStrip(c, x, y, width, height) {
+    // Overlaps need the actual destination alpha. Read just their bounds on a
+    // scratch surface so Chromium keeps the main playback canvas accelerated.
+    if (stripCanvas.width < width) stripCanvas.width = width;
+    if (stripCanvas.height < height) stripCanvas.height = height;
+    stripContext.clearRect(0, 0, width, height);
+    stripContext.drawImage(c.canvas, x, y, width, height, 0, 0, width, height);
+    return stripContext.getImageData(0, 0, width, height);
+  }
+  function pairStrip(c, img, rect, left, right, previousStrips) {
     if (img.complete === false || left.x === right.x) return;
     const { width: iw, height: ih, data } = texture(img);
     const tr = c.getTransform();
@@ -167,8 +178,14 @@ const AtlasSpriteRaster = (() => {
     const width = Math.min(c.canvas.width, Math.ceil(Math.max(x0, x1) - 0.5)) - x;
     const height = Math.min(c.canvas.height, Math.ceil(Math.max(top0 + h0, top1 + h1) - 0.5)) - y;
     if (width <= 0 || height <= 0) return;
-    const dest = c.getImageData(x, y, width, height),
-      [rx, ry, rw, rh] = rect;
+    const rightEdge = x + width, bottom = y + height;
+    // The stage starts opaque. Only earlier pair strips can have reduced its alpha.
+    const opaque = previousStrips && !previousStrips.some(box =>
+      x < box.right && rightEdge > box.x && y < box.bottom && bottom > box.y);
+    previousStrips?.push({ x, y, right: rightEdge, bottom });
+    const dest = opaque ? stripContext.createImageData(width, height * 2) : readStrip(c, x, y, width, height);
+    const maskOffset = width * height * 4;
+    const [rx, ry, rw, rh] = rect;
     for (let col = 0; col < width; col++) {
       const u = (x + col + 0.5 - x0) / (x1 - x0);
       const tx = Math.max(0, Math.min(iw - 1, rx + rw * u - 0.5)),
@@ -189,13 +206,33 @@ const AtlasSpriteRaster = (() => {
         const alpha = lerp(data, i + 3, j + 3, stride, fx, fy);
         if (!alpha) continue;
         const d = (row * width + col) * 4;
+        if (opaque) {
+          for (let ch = 0; ch < 3; ch++) dest.data[d + ch] = lerp(data, i + ch, j + ch, stride, fx, fy);
+          dest.data[d + 3] = alpha;
+          dest.data[maskOffset + d + 3] = alpha * (1 - alpha / 255);
+          continue;
+        }
         for (let ch = 0; ch < 4; ch++) {
           const source = ch === 3 ? alpha : lerp(data, i + ch, j + ch, stride, fx, fy);
           dest.data[d + ch] = (source * alpha + dest.data[d + ch] * (255 - alpha)) / 255;
         }
       }
     }
-    c.putImageData(dest, x, y);
+    if (!opaque) {
+      c.putImageData(dest, x, y);
+      return;
+    }
+    // Over an opaque destination, source-over gives the shader's RGB. Removing
+    // a*(1-a) of the result then gives its alpha, a*a + (1-a), without a readback.
+    if (stripCanvas.width < width) stripCanvas.width = width;
+    if (stripCanvas.height < height * 2) stripCanvas.height = height * 2;
+    stripContext.putImageData(dest, 0, 0);
+    c.save();
+    c.resetTransform();
+    c.drawImage(stripCanvas, 0, 0, width, height, x, y, width, height);
+    c.globalCompositeOperation = 'destination-out';
+    c.drawImage(stripCanvas, 0, height, width, height, x, y, width, height);
+    c.restore();
   }
   return { renderBackground, pairStrip, invalidate: img => textures.delete(img) };
 })();

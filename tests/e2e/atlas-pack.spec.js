@@ -1398,17 +1398,27 @@ test('双押连接线按原版着色器同时混合 RGB 和 Alpha', async ({ pag
     const rgba = tex.createImageData(1, 1);
     rgba.data.set([255, 255, 255, 128]);
     tex.putImageData(rgba, 0, 0);
-    AtlasSpriteRaster.pairStrip(ctx, line, [0, 0, 1, 1], { x: 1, y: 3, h: 4 }, { x: 7, y: 3, h: 4 });
-    return [
-      [0, 0],
-      [4, 3],
-      [7, 3]
-    ].map(([x, y]) => [...ctx.getImageData(x, y, 1, 1).data]);
+    // The first line lies over an opaque stage. A second chord overlaps it.
+    const previousStrips = [];
+    const read = ctx.getImageData.bind(ctx);
+    let reads = 0;
+    ctx.getImageData = (...args) => { reads++; return read(...args); };
+    const strip = (x0, x1) => AtlasSpriteRaster.pairStrip(ctx, line, [0, 0, 1, 1],
+      { x: x0, y: 3, h: 4 }, { x: x1, y: 3, h: 4 }, previousStrips);
+    strip(1, 7);
+    strip(2, 4);
+    return {
+      reads,
+      rgba: [[0, 0], [4, 3], [7, 3], [3, 3]].map(([x, y]) => [...read(x, y, 1, 1).data])
+    };
   });
-  expect(pixels[0]).toEqual([0, 0, 0, 255]);
-  expect(pixels[2]).toEqual(pixels[0]);
-  expect(pixels[1][3]).toBe(191);
-  expect(Math.abs(pixels[1][0] - 128)).toBeLessThanOrEqual(1);
+  expect(pixels.reads).toBe(0);
+  expect(pixels.rgba[3][3]).toBe(159);
+  expect(Math.abs(pixels.rgba[3][0] - 192)).toBeLessThanOrEqual(2);
+  expect(pixels.rgba[0]).toEqual([0, 0, 0, 255]);
+  expect(pixels.rgba[2]).toEqual(pixels.rgba[0]);
+  expect(pixels.rgba[1][3]).toBe(191);
+  expect(Math.abs(pixels.rgba[1][0] - 128)).toBeLessThanOrEqual(1);
 });
 
 test('实机定帧任务传递当前预设、编辑后的素材和原始曲包', async ({ page }) => {

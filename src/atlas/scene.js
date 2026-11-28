@@ -722,7 +722,7 @@ const AtlasScene = (() => {
       c.restore();
     }
   }
-  function pairLine(c, a, b, now, span) {
+  function pairLine(c, a, b, now, span, previousStrips) {
     const left = notePos(a, a.start, now, span, a.lane, a.width),
       right = notePos(b, b.start, now, span, b.lane, b.width);
     if (!left.p || !right.p) return;
@@ -739,7 +739,7 @@ const AtlasScene = (() => {
       end.y -= position[1] * end.unit;
       end.h = 0.4 * ppu * end.p * scale[1];
     }
-    AtlasSpriteRaster.pairStrip(c, img, r, left, right);
+    AtlasSpriteRaster.pairStrip(c, img, r, left, right, previousStrips);
     const x = Math.min(left.x, right.x),
       y = Math.min(left.y - left.h / 2, right.y - right.h / 2);
     recordHit(
@@ -1228,6 +1228,7 @@ const AtlasScene = (() => {
         body(c, n, now, span);
         if (n.start <= now && !n.hidden && n.kind !== 'guide') sustaining.push(n);
       }
+      const previousStrips = c.globalAlpha === 1 && c.globalCompositeOperation === 'source-over' ? [] : null;
       for (let j = 0; j < visible.length;) {
         const i = visible[j++], n = visuals[i];
         if (n.start < now) break;
@@ -1243,7 +1244,7 @@ const AtlasScene = (() => {
         for (let k = last; k >= 0 && visuals[k].start === n.start; k--)
           if (!visuals[k].hidden) chord.push(visuals[k]);
         chord.sort((a, b) => a.lane - b.lane);
-        if (chord.length > 1) pairLine(c, chord[0], chord.at(-1), now, span);
+        if (chord.length > 1) pairLine(c, chord[0], chord.at(-1), now, span, previousStrips);
         for (const member of chord) head(c, member, now, span);
         while (j < visible.length && visuals[visible[j]].start === n.start) j++;
       }
