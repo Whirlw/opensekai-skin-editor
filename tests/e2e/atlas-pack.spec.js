@@ -1633,7 +1633,7 @@ test('滑键按预制体宽度选图，箭头贴图和移动方向分别变换',
   await expect(page.locator('#startupActions')).toBeHidden();
   const samples = [];
   for (const critical of [0, 1])
-    for (const width of [1, 2, 3, 4, 5, 6, 8])
+    for (const width of [1, 2, 2.5, 3, 3.5, 4, 5, 6, 8])
       for (let direction = 0; direction < 6; direction++)
         samples.push({ id: samples.length, ticks: (samples.length + 1) * 3840, laneStart: 2,
           laneEnd: 1 + width, category: direction % 2 ? 8 : 3, type: critical, direction });
@@ -1657,7 +1657,7 @@ test('滑键按预制体宽度选图，箭头贴图和移动方向分别变换',
       const m = this.getTransform();
       const pivot = m.transformPoint({ x: dx + dw / 2, y: dy + dh });
       call = { key: ref[0].split('arrow_')[1], linear: [m.a, m.b, m.c, m.d].map(v => Math.round(4 * v * 100)),
-        x: pivot.x * 4, y: pivot.y * 4 };
+        x: pivot.x * 4, y: pivot.y * 4, height: h, alpha: this.globalAlpha };
     };
     return currentBeatmap.atlasNotes.map(n => {
       call = null;
@@ -1670,14 +1670,93 @@ test('滑键按预制体宽度选图，箭头贴图和移动方向分别变换',
   for (const [i, note] of samples.entries()) {
     const width = note.laneEnd - note.laneStart + 1;
     const dir = note.direction, slant = dir % 3 !== 0, down = dir >= 3;
-    const slot = slant && width === 4 && !note.type ? 3 : Math.min(width, 6);
+    const slot = width === 2.5 ? 2 : width === 3.5 ? 4 : Math.min(width, 6);
     expect(rows[i]?.key).toBe((note.type ? 'crtcl_' : '') + '0' + slot + (slant ? '_diagonal' : ''));
     expect(rows[i].linear.map(v => v || 0)).toEqual([[2, 5].includes(dir) ? -100 : 100, 0, 0, down ? -100 : 100]);
     const x = 960 + (2 + width / 2 - 6) * 1.19 * 108 * p;
     const y = 540 - 5.46 * 108 + 8.42 * 108 * p;
-    expect(rows[i].x).toBeCloseTo(x + (slant ? ([1, 4].includes(dir) ? -0.5 : 0.5) * travel : 0), 4);
-    expect(rows[i].y).toBeCloseTo(y + (down ? 1 : -1) * travel * (slant ? Math.sqrt(3) / 2 : 1), 4);
+    if (down) {
+      const distance = 108 * 0.25 * p;
+      expect(rows[i].x).toBeCloseTo(x + (dir === 4 ? 1 : dir === 5 ? -1 : 0) * distance, 4);
+      expect(rows[i].y).toBeCloseTo(y - 2 * distance - rows[i].height * p, 4);
+      expect(rows[i].alpha).toBeCloseTo(1 - 0.75 ** 3);
+    } else {
+      expect(rows[i].x).toBeCloseTo(x + (dir === 1 ? -0.5 : dir === 2 ? 0.5 : 0) * travel, 4);
+      expect(rows[i].y).toBeCloseTo(y - travel * (slant ? Math.sqrt(3) / 2 : 1), 4);
+    }
   }
+});
+
+test('下滑专图覆盖同宽斜箭头，撤销后恢复翻转，导出再导入保留选图', async ({ page }) => {
+  await page.goto('/');
+  const base = 'notes.notes_flick_arrow_04_diagonal';
+  const down = base + '_down';
+  const sheet = await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = 2;
+    c.height = 1;
+    c.getContext('2d').fillRect(0, 0, 2, 1);
+    return c.toDataURL().split(',')[1];
+  });
+  const zip = new JSZip();
+  zip.file('arrows.png', sheet, { base64: true });
+  zip.file('pack.json', JSON.stringify({ schemaVersion: 1, packId: 'test.arrows', version: '1',
+    groups: [{ category: 'notes', id: 'keys', slots: { [base]: { file: 'arrows.png', rect: [0, 0, 1, 1] } } }] }));
+  await page.setInputFiles('#zipInput', { name: 'keys.zip', mimeType: 'application/zip',
+    buffer: await zip.generateAsync({ type: 'nodebuffer' }) });
+  await expect(page.locator('#packTitle')).toHaveText('test.arrows');
+  const chart = { name: 'flicks.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
+    NoteList: [4, 5].map((direction, i) => ({ id: i, ticks: (i + 1) * 3840, category: 3,
+      laneStart: 2, laneEnd: 5, direction }))
+  })) };
+  await page.setInputFiles('#atlasChartInput', chart);
+  await expect(page.locator('#status')).toContainText(chart.name);
+  async function checkPreview(dedicated) {
+    await page.waitForFunction(() => AtlasScene.image('arrows.png')?.naturalWidth === 2);
+    const markers = await page.evaluate(() => {
+      const c = document.createElement('canvas').getContext('2d');
+      c.canvas.width = 480;
+      c.canvas.height = 270;
+      const calls = [];
+      c.drawImage = function (image, sx, sy, sw, sh, x, y, w, h) {
+        if (image !== AtlasScene.image('arrows.png')) return;
+        const m = this.getTransform();
+        calls.push([sw, Math.sign(m.a), Math.sign(m.d), -y / h]);
+      };
+      for (const n of currentBeatmap.atlasNotes) AtlasScene.draw(c, 480, 270, n.start - 125);
+      return calls;
+    });
+    expect(markers).toEqual([1, -1].map(sign => [dedicated ? 2 : 1, sign, dedicated ? 1 : -1, 1]));
+  }
+  await checkPreview(false);
+  await settings(page);
+  await page.click('#addSlot');
+  const picker = page.getByLabel('槽位 ID');
+  await expect(picker.locator('option[value$="_down"]')).toHaveCount(24);
+  await picker.selectOption(down);
+  await apply(page);
+  await expect(page.locator('#properties')).toContainText(down);
+  await checkPreview(true);
+  await panel(page, 'pack');
+  await page.click('#canvasUndoBtn');
+  await checkPreview(false);
+  await page.click('#canvasRedoBtn');
+  await checkPreview(true);
+  await page.click('#fileMenuBtn');
+  await page.getByText('为旧版 Atlas 导出兼容包', { exact: true }).click();
+  await expect(page.locator('#status')).toContainText('旧版 Atlas 不支持槽位');
+  const pending = page.waitForEvent('download');
+  await page.click('#exportSkinBtn');
+  const file = await (await pending).path();
+  const output = await JSZip.loadAsync(await fs.readFile(file));
+  expect(JSON.parse(await output.file('pack.json').async('text')).groups[0].slots).toEqual({
+    [base]: { file: 'arrows.png', rect: [0, 0, 1, 1] }, [down]: { file: 'arrows.png' }
+  });
+  await page.setInputFiles('#zipInput', { name: 'edited.zip', mimeType: 'application/zip', buffer: await fs.readFile(file) });
+  await expect(page.locator('#status')).toContainText('已导入 edited.zip');
+  await page.setInputFiles('#atlasChartInput', chart);
+  await expect(page.locator('#status')).toContainText(chart.name);
+  await checkPreview(true);
 });
 
 test('长谱面前后跳转只投影当前音符，无伴奏使用播放时钟', async ({ page }) => {

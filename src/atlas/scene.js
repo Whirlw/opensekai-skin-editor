@@ -269,7 +269,7 @@ const AtlasScene = (() => {
       h = size[1] * (v?.scale?.[1] ?? 1) * factor * (options.prefabScale?.[1] ?? 1);
     const p = v?.position || options.position || [0, 0],
       offset = v?.offset || [0, 0],
-      pivot = v?.pivot || [0.5, 0.5];
+      pivot = v?.pivot || options.pivot || [0.5, 0.5];
     const left = x + (options.positionMatrix ? 0 : p[0] + offset[0]) * unit - pivot[0] * w,
       top = y - (options.positionMatrix ? 0 : p[1] + offset[1]) * (options.unitY ?? unit) - (1 - pivot[1]) * h;
     c.save();
@@ -684,36 +684,41 @@ const AtlasScene = (() => {
       simpleNote('notes.notes_friction_among_' + icon);
     }
     if (n.kind === 'flick') {
-      const k = Math.max(1, Math.min(6, Math.round(n.width)));
+      // Unity's Mathf.RoundToInt chooses the even width at an exact half lane.
+      const lower = Math.floor(n.width);
+      const rounded = n.width - lower === 0.5 && lower % 2 === 0 ? lower : Math.round(n.width);
+      const k = Math.max(1, Math.min(6, rounded));
       const slant = [1, 2, 4, 5].includes(n.direction),
         down = n.direction >= 3;
-      const arrow =
-        'notes.notes_flick_arrow_' +
-        (n.critical ? 'crtcl_' : '') +
-        '0' +
-        (slant && k === 4 && !n.critical ? 3 : k) +
-        (slant ? '_diagonal' : '');
-      const phase = (now / 500) % 1,
-        travel = 2 * ppu * phase * p;
-      const leftRoot = n.direction === 1 || n.direction === 5;
+      const baseKey = 'notes.notes_flick_arrow_' + (n.critical ? 'crtcl_' : '') +
+        '0' + k + (slant ? '_diagonal' : '');
+      const dedicated = down && slots.has(baseKey + '_down');
+      const arrow = dedicated ? baseKey + '_down' : baseKey;
+      const ref = atlasBuiltinSprites['v' + builtin.notes + ':' + baseKey];
+      const phase = ((now % 500 + 500) % 500) / 500;
       c.save();
       c.translate(x, y);
-      if (slant) {
-        // FlickNoteView rotates/mirrors RotateRoot, animates MoveRoot, and
-        // the SlanArrow child counter-rotates the already diagonal artwork.
-        c.rotate((leftRoot ? -1 : 1) * Math.PI / 6 + (down ? Math.PI : 0));
-        c.scale(leftRoot ? 1 : -1, 1);
-        c.translate(0, -travel);
-      } else c.translate(0, down ? travel : -travel);
-      // LiveNoteSkin.Place offsets the renderer in its parent's coordinate system.
+      if (down) {
+        const distance = ppu * p * (1 - phase);
+        const horizontal = n.direction === 4 ? 1 : n.direction === 5 ? -1 : 0;
+        c.translate(horizontal * distance, -2 * distance);
+      } else {
+        if (slant) {
+          c.rotate((n.direction === 1 ? -1 : 1) * Math.PI / 6);
+          c.scale(n.direction === 1 ? 1 : -1, 1);
+        }
+        c.translate(0, -2 * ppu * p * phase);
+      }
       const positionMatrix = c.getTransform();
       const position = slots.get(arrow)?.position;
       if (position) c.translate(position[0] * unit, -position[1] * unit);
-      if (slant) c.rotate(Math.PI / 6);
-      else if (down) c.scale(1, -1);
-      c.globalAlpha *= Math.min(1, 2 - 2 * phase);
-      const ref = atlasBuiltinSprites['v' + builtin.notes + ':' + arrow];
-      sprite(c, arrow, 0, 0, { size: ref.rect.slice(2), factor: p, unit, positionMatrix });
+      if (down) {
+        // Unity reflects the fallback within the prefab sprite's reference rectangle.
+        if (!dedicated) c.translate(0, -ref.rect[3] * (1 - 2 * ref.pivot[1]) * p);
+        c.scale(n.direction === 5 ? -1 : 1, dedicated ? 1 : -1);
+      } else if (slant) c.rotate(Math.PI / 6);
+      c.globalAlpha *= down ? 1 - phase ** 3 : Math.min(1, 2 - 2 * phase);
+      sprite(c, arrow, 0, 0, { size: ref.rect.slice(2), pivot: ref.pivot, factor: p, unit, positionMatrix });
       c.restore();
     }
   }
