@@ -512,7 +512,8 @@ const AtlasScene = (() => {
       const p = notePos(n, t, now, span, lane, width);
       p.x += (v?.position?.[0] || 0) * p.unit;
       p.y = judgeY + (p.y - judgeY) * (v?.scale?.[1] ?? 1) - (v?.position?.[1] || 0) * p.unit;
-      p.along = f;
+      // NoteLineView maps one longitudinal UV range across the entire connected hold.
+      p.along = n.hold ? (n.holdIndex + f) / n.hold.segments.length : f;
       p.w = (p.w - thickness * p.p) * (v?.scale?.[0] ?? 1);
       return p;
     }
@@ -526,44 +527,38 @@ const AtlasScene = (() => {
     const steps = Math.max(1, Math.ceil((100 * (end - start)) / (n.end - n.start)));
     const matrix = c.getTransform();
     c.save();
-    if (img && !guide) c.resetTransform();
+    c.resetTransform();
+    if (!band) c.fillStyle = n.critical ? '#f9d3769c' : '#61dfc381';
     let prev = sample(start);
     for (let i = 1; i <= steps; i++) {
-      const cur = sample(start + ((end - start) * i) / steps);
+      const cur = sample(i === steps ? end : start + ((end - start) * i) / steps);
       if (cur.p <= 0) break;
-      const dy = prev.y - cur.y;
-      if (Math.abs(dy) < 0.01) {
-        prev = cur;
-        continue;
-      }
-      if (!img || guide) {
-        poly(
-          c,
-          [
-            [prev.x - prev.w / 2, prev.y],
-            [prev.x + prev.w / 2, prev.y],
-            [cur.x + cur.w / 2, cur.y],
-            [cur.x - cur.w / 2, cur.y]
-          ],
-          n.critical ? '#f9d3769c' : '#61dfc381'
-        );
-      } else {
-        const first = Math.max(0, Math.round(matrix.d * Math.min(prev.y, cur.y) + matrix.f));
-        const last = Math.min(c.canvas.height, Math.round(matrix.d * Math.max(prev.y, cur.y) + matrix.f));
-        for (let row = first; row < last; row++) {
-          const k = ((row + 0.5 - matrix.f) / matrix.d - prev.y) / (cur.y - prev.y);
-          const x = (prev.x + (cur.x - prev.x) * k) * matrix.a + matrix.e;
-          const w = (prev.w + (cur.w - prev.w) * k) * matrix.a;
-          const edge = (prev.p + (cur.p - prev.p) * k) * 0.4 * ppu * (v.scale?.[0] ?? 1) * matrix.a;
-          const along = prev.along + (cur.along - prev.along) * k;
-          const sy = Math.max(0, Math.min(band.height - 1, (0.9 - 0.8 * along) * band.height - 0.5));
-          function strip(u, section, left, width) {
-            c.drawImage(band, band.width * u, sy, band.width * section, 1, left, row, width, 1);
-          }
-          strip(0, 0.125, x - w / 2 - edge, edge);
-          strip(0.125, 0.75, x - w / 2, w);
-          strip(0.875, 0.125, x + w / 2, edge);
+      // Each shared cross section belongs to just one span, including at fractional canvas scales.
+      const first = Math.max(0, Math.round(matrix.d * Math.min(prev.y, cur.y) + matrix.f));
+      const last = Math.min(c.canvas.height, Math.round(matrix.d * Math.max(prev.y, cur.y) + matrix.f));
+      for (let row = first; row < last; row++) {
+        const k = ((row + 0.5 - matrix.f) / matrix.d - prev.y) / (cur.y - prev.y);
+        const x = (prev.x + (cur.x - prev.x) * k) * matrix.a + matrix.e;
+        const w = (prev.w + (cur.w - prev.w) * k) * matrix.a;
+        const left = x - w / 2, right = x + w / 2;
+        if (!band) {
+          c.fillRect(left, row, w, 1);
+          continue;
         }
+        const edge = (prev.p + (cur.p - prev.p) * k) * 0.4 * ppu * (v.scale?.[0] ?? 1) * matrix.a;
+        // Only the outside silhouette has fractional coverage. Adjacent texture strips share an integer edge.
+        const outerLeft = left - edge, outerRight = right + edge;
+        const low = Math.min(outerLeft, outerRight), high = Math.max(outerLeft, outerRight);
+        const innerLeft = Math.max(low, Math.min(high, Math.round(left)));
+        const innerRight = Math.max(low, Math.min(high, Math.round(right)));
+        const along = prev.along + (cur.along - prev.along) * k;
+        const sy = Math.max(0, Math.min(band.height - 1, (0.9 - 0.8 * along) * band.height - 0.5));
+        function strip(u, section, from, to) {
+          c.drawImage(band, band.width * u, sy, band.width * section, 1, from, row, to - from, 1);
+        }
+        strip(0, 0.125, outerLeft, innerLeft);
+        strip(0.125, 0.75, innerLeft, innerRight);
+        strip(0.875, 0.125, innerRight, outerRight);
       }
       prev = cur;
     }

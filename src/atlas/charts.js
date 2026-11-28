@@ -116,6 +116,7 @@ const AtlasCharts = (() => {
         if (segment.kind === 'guide') break;
         if (segment.end > segment.start) {
           segment.hold = hold;
+          segment.holdIndex = hold.segments.length;
           const { start, end, lane, width, endLane, endWidth, lineType } = segment;
           hold.segments.push({ start, end, lane, width, endLane, endWidth, lineType });
         }

@@ -1947,3 +1947,76 @@ test('音符显示窗口按自身速度跨越停速和反向流速', async ({ pa
   // A short stretch after a ten-second stop can still be visible from before it.
   expect(leads[4]).toBeGreaterThanOrEqual(10500);
 });
+
+test('弯折变宽的长条在连接点连续采样，边带和引导线只混合一次', async ({ page }) => {
+  await page.goto('/');
+  const png = await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = 32;
+    c.height = 256;
+    const g = c.getContext('2d');
+    for (let y = 0; y < c.height; y++) {
+      g.fillStyle = `rgba(${32 + 3 * (y % 64)},0,255,0.5)`;
+      g.fillRect(0, y, c.width, 1);
+    }
+    return c.toDataURL().split(',')[1];
+  });
+  const zip = new JSZip();
+  zip.file('line.png', png, { base64: true });
+  zip.file('pack.json', JSON.stringify({
+    schemaVersion: 1, packId: 'test.hold-seams', version: '1',
+    groups: [{ id: 'notes', category: 'notes', slots: { 'notes.line.long': { file: 'line.png' } } }]
+  }));
+  await page.setInputFiles('#zipInput', {
+    name: 'line.zip', mimeType: 'application/zip', buffer: await zip.generateAsync({ type: 'nodebuffer' })
+  });
+  await expect(page.locator('#packTitle')).toHaveText('test.hold-seams');
+  const notes = [
+    [1, 288, 8, 8, 1, 2], [2, 720, 6, 9, 13, 3], [3, 1152, 10, 11, 3, -1],
+    [4, 288, 3, 4, 9, 5], [5, 720, 1, 2, 11, 6], [6, 1152, 4, 4, 10, -1]
+  ].map(([id, ticks, laneStart, laneEnd, category, nextConnectionId]) =>
+    ({ id, ticks, laneStart, laneEnd, category, nextConnectionId, noteLineType: id % 2 + 1 }));
+  await page.setInputFiles('#atlasChartInput', {
+    name: 'joins.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ NoteList: notes }))
+  });
+  await expect(page.locator('#status')).toContainText('joins.json');
+  await page.waitForFunction(() => AtlasScene.image('line.png')?.naturalWidth);
+  const errors = await page.evaluate(() => {
+    const errors = { texture: 0, borders: 0, guide: 0 };
+    const span = 1000 * (0.35 + 3.65 * (1 - (scrollSpeed - 1) / 11) ** 1.31);
+    for (const [w, h] of [[854, 480], [1024, 768], [1600, 900]]) {
+      const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      g.canvas.width = w;
+      g.canvas.height = h;
+      const scale = Math.min(w / 1920, h / 1080);
+      AtlasScene.draw(g, w, h, -10000);
+      const base = g.getImageData(0, 0, w, h).data;
+      for (const now of [95, 186, 239, 380]) {
+        AtlasScene.draw(g, w, h, now);
+        const active = g.getImageData(0, 0, w, h).data;
+        const p = 1.06 ** (-45 * (750 - now) / span);
+        const y = h / 2 + (-5.46 + 8.42 * p) * 108 * scale;
+        const lane = 1.19 * 108 * p * scale;
+        function check(key, x, row, color, alpha) {
+          const i = (row * w + Math.floor(x)) * 4;
+          for (let k = 0; k < 3; k++) {
+            const expected = base[i + k] * (1 - alpha) + color[k] * alpha;
+            errors[key] = Math.max(errors[key], Math.abs(active[i + k] - expected));
+          }
+        }
+        const center = w / 2 + 2 * lane, half = 2 * lane - 5.4 * p * scale;
+        for (let row = Math.floor(y) - 2; row <= Math.floor(y) + 2; row++) {
+          check('texture', center, row, [127, 0, 255], 0.5);
+          for (const edge of [center - half, center + half]) {
+            for (let dx = -2; dx <= 2; dx++) check('borders', edge + dx, row, [127, 0, 255], 0.5);
+          }
+          check('guide', w / 2 - 4 * lane, row, [97, 223, 195], 129 / 255);
+        }
+      }
+    }
+    return errors;
+  });
+  expect(errors.texture).toBeLessThan(5);
+  expect(errors.borders).toBeLessThan(5);
+  expect(errors.guide).toBeLessThan(3);
+});
