@@ -185,7 +185,12 @@ const AtlasEffectSurface = (() => {
     const op = c.globalCompositeOperation;
     if (op !== blend || texture !== batchTexture || count === capacity) {
       flush();
-      if (op !== blend) gl.blendFunc(gl.ONE, op === 'lighter' ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
+      if (op !== blend) {
+        // The native additive pass contributes RGB and writes zero source alpha.
+        const additive = op === 'lighter';
+        gl.blendFuncSeparate(gl.ONE, additive ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA,
+          additive ? gl.ZERO : gl.ONE, additive ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
+      }
       blend = op;
       batchTexture = texture;
     }

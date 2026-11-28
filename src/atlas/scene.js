@@ -32,7 +32,7 @@ const AtlasScene = (() => {
     lastNoteEnd = 0,
     lastTime = null;
   const fxTemplates = new Map();
-  let hitWindow = 750;
+  let hitWindow = 760;
   const images = new Map(),
     builtinImages = new Map();
   let view = { left: 0, top: 0, right: W, bottom: H };
@@ -119,7 +119,7 @@ const AtlasScene = (() => {
       }
     }
     fxTemplates.clear();
-    hitWindow = 750;
+    hitWindow = 760;
     for (const key of Object.keys(atlasParticleSets[0])) {
       const own = groups.find(g => g.id === owners.get(key));
       const binding = slots.get(key);
@@ -490,6 +490,9 @@ const AtlasScene = (() => {
     }
     return band.canvas;
   }
+  function laneProgress(lineType, f) {
+    return lineType === 2 ? f * f : lineType === 1 ? 1 - (1 - f) ** 2 : f;
+  }
   function body(c, n, now, span) {
     const key = n.kind === 'guide' ? 'notes.line.guide' : 'notes.line.long',
       v = slots.get(key),
@@ -502,7 +505,7 @@ const AtlasScene = (() => {
       thickness = guide ? 0 : 10.8;
     function sample(t) {
       const f = (t - n.start) / (n.end - n.start),
-        k = n.lineType === 2 ? f * f : n.lineType === 1 ? 1 - (1 - f) ** 2 : f;
+        k = laneProgress(n.lineType, f);
       const lane = n.lane + (n.endLane - n.lane) * k,
         width = n.width + (n.endWidth - n.width) * k;
       const p = notePos(n, t, now, span, lane, width);
@@ -514,8 +517,11 @@ const AtlasScene = (() => {
     }
     // NoteLineView uses two 0.4-world-unit borders and stitches their inner edges.
     // The shader maps the borders onto the outer eighths of the texture, independently of lane width.
-    const pressed = !guide && now > n.start ? 0.5 - 0.5 * Math.cos(((now - n.start) * Math.PI) / 250) : 0;
-    const band = img && !guide ? holdBand(img, rect, n.critical, pressed) : null;
+    const owner = n.hold || n;
+    const elapsed = now - owner.start;
+    const pressed = !guide && elapsed > 0 && (n.hold?.active ?? true)
+      ? 0.5 - 0.5 * Math.cos(elapsed * Math.PI / 250) : 0;
+    const band = img && !guide ? holdBand(img, rect, owner.critical, pressed) : null;
     const steps = Math.max(1, Math.ceil((100 * (end - start)) / (n.end - n.start)));
     const matrix = c.getTransform();
     c.save();
@@ -927,7 +933,7 @@ const AtlasScene = (() => {
     return true;
   }
   const effectQueue = [];
-  function queueEffect(key, lane, elapsed, seed, { width = 1, angle = 0, birthLane, tapAura } = {}) {
+  function queueEffect(key, lane, elapsed, seed, { width = 1, angle = 0, birthLane } = {}) {
     const layers = fxTemplates.get(key);
     if (!layers) return;
     const slot = slots.get(key),
@@ -963,7 +969,6 @@ const AtlasScene = (() => {
     }
     opts.laneFloor = key.startsWith('hitFx.lane.');
     opts.birthLane = birthLane;
-    opts.tapAura = tapAura;
     opts.holdBeam = key.endsWith('.hold.aura');
     opts.alignBeam = !slot?.file && /(?:long|flick)(?:\.hold)?\.aura$/.test(key);
     if (opts.holdBeam && opts.alignBeam) fx.alignHold(opts, judgeY);
@@ -972,13 +977,17 @@ const AtlasScene = (() => {
         ? slots.get(key + '.trail')?.file || 'builtin:tex_note_tail_01_v2.png'
         : slot?.file || 'builtin:tex_note_common_all_v2.png';
       const img = image(file);
-      if (img)
-        effectQueue.push({
-          order: layer.order,
-          draw(c) {
-            fx.emit(c, layer, elapsed / 1000, opts, img, particleTile, seed + Math.imul(i + 1, 2654435761));
-          }
-        });
+      if (!img) continue;
+      // Pooled stars and their trails share the prefab seed XOR the burst
+      // variation. Fixed-seed lane controllers replay directly without the pool.
+      const layerSeed = layer.seed === undefined ? seed + Math.imul(i + 1, 2654435761)
+        : opts.laneFloor ? layer.seed : seed ^ layer.seed;
+      effectQueue.push({
+        order: layer.order,
+        draw(c) {
+          fx.emit(c, layer, elapsed / 1000, opts, img, particleTile, layerSeed);
+        }
+      });
     }
   }
   function particleTile(img, rect, color) {
@@ -997,8 +1006,23 @@ const AtlasScene = (() => {
       previewJudgment() !== (perfect ? 'judgment.perfect' : 'judgment.auto'))) return null;
     return perfect;
   }
-  function hit(n, elapsed, eventIndex, activeLanes) {
-    const seed = Math.imul(eventIndex + 1, 2246822519);
+  const burstSeeds = new WeakMap();
+  const randomWord = new Uint32Array(1);
+  let frameNumber = 0;
+  function burstSeed(note, now) {
+    let burst = burstSeeds.get(note);
+    // Roll once per actual crossing, including a replay. A paused redraw or
+    // a seek samples the existing burst at the requested age.
+    const crossed = isPlaying && !isSeeking && (lastTime === null ? now === note.start : lastTime < note.start);
+    if (!burst || (crossed && burst.frame !== frameNumber)) {
+      burst = { seed: crypto.getRandomValues(randomWord)[0], frame: frameNumber };
+      burstSeeds.set(note, burst);
+    }
+    return burst.seed;
+  }
+  function hit(n, now, activeLanes) {
+    const elapsed = now - n.start;
+    const seed = burstSeed(n, now);
     const center = n.lane + n.width / 2;
     const prefix = 'hitFx.' + (n.critical ? 'critical.' : '');
     if (n.kind === 'guide' || n.width <= 0) return;
@@ -1026,7 +1050,7 @@ const AtlasScene = (() => {
     const spacing = n.width / count;
     // TapEffectView.TapAura rents one controller per covered lane, including fractional spans.
     for (let i = 0; i < count; i++)
-      queueEffect(base + '.aura', n.lane + (i + 0.5) * spacing, elapsed, seed + i * 7919, { tapAura: true });
+      queueEffect(base + '.aura', n.lane + (i + 0.5) * spacing, elapsed, seed + i * 7919);
     queueEffect(base + '.particles', center, elapsed, seed);
     if (n.kind === 'flick')
       queueEffect(base + '.flash', center, elapsed, seed, {
@@ -1193,6 +1217,7 @@ const AtlasScene = (() => {
   function draw(c, width, height, now) {
     if (!project || !width || !height) return;
     syncChart();
+    frameNumber++;
     AtlasNativeTimeline.observe(project, revision, now, mode, resultEvent, nativeFakePerfect(),
       Boolean(draftTexture) || movingSlot);
     hits = [];
@@ -1222,11 +1247,13 @@ const AtlasScene = (() => {
       }
       visible.length = 0;
       collectVisible(0, visuals.length, now);
-      for (const i of visible) {
-        const n = visuals[i];
-        if (n.end <= now || n.end <= n.start) continue;
+      const bodies = visible.map(i => visuals[i]).filter(n => n.end > now && n.end > n.start);
+      // NoteLineView emits each complete bar into the mesh in registration order.
+      bodies.sort((a, b) => (a.hold?.start ?? a.start) - (b.hold?.start ?? b.start)
+        || (a.hold?.id ?? 0) - (b.hold?.id ?? 0) || a.start - b.start);
+      for (const n of bodies) {
         body(c, n, now, span);
-        if (n.start <= now && !n.hidden && n.kind !== 'guide') sustaining.push(n);
+        if (n.start <= now && (n.hold ? n.hold.active : !n.hidden && n.kind !== 'guide')) sustaining.push(n);
       }
       const previousStrips = c.globalAlpha === 1 && c.globalCompositeOperation === 'source-over' ? [] : null;
       for (let j = 0; j < visible.length;) {
@@ -1252,20 +1279,20 @@ const AtlasScene = (() => {
       effectQueue.length = 0;
       const activeLanes = new Map();
       for (let i = count - 1; i >= 0 && now - events[i].start < hitWindow; i--)
-        hit(events[i], now - events[i].start, i, activeLanes);
+        hit(events[i], now, activeLanes);
       for (const n of sustaining) {
-        const t = (now - n.start) / (n.end - n.start),
+        const owner = n.hold || n;
+        const t = laneProgress(n.lineType, (now - n.start) / (n.end - n.start)),
           lane = n.lane + (n.endLane - n.lane) * t,
           width = n.width + (n.endWidth - n.width) * t;
         const center = lane + width / 2,
-          base = 'hitFx.' + (n.critical ? 'critical.' : '') + 'long.hold.';
-        const chain = n.holdChain,
-          start = chain?.[0].start ?? n.start;
-        const seed = Math.imul(Math.round(start) + 1, 7919);
+          base = 'hitFx.' + (owner.critical ? 'critical.' : '') + 'long.hold.';
+        const chain = n.hold?.segments, start = owner.start;
+        const seed = burstSeed(owner, now);
         function birthLane(age) {
           const birth = Math.max(start, now - age * 1000);
           const segment = chain ? chain[Math.max(0, upper(chain, birth) - 1)] : n;
-          const u = (birth - segment.start) / (segment.end - segment.start);
+          const u = laneProgress(segment.lineType, (birth - segment.start) / (segment.end - segment.start));
           return (
             segment.lane +
             segment.width / 2 +
@@ -1274,7 +1301,8 @@ const AtlasScene = (() => {
         }
         queueEffect(base + 'aura', center, now - start, seed, { width, birthLane });
         queueEffect(base + 'particles', center, now - start, seed, { birthLane });
-        head(c, { ...n, lane, width, start: now }, now, span);
+        if (owner.category === 1 || owner.category == null)
+          head(c, { ...n, category: owner.category, critical: owner.critical, kind: owner.kind, lane, width, start: now }, now, span);
       }
       c.save();
       try {
@@ -1309,7 +1337,7 @@ const AtlasScene = (() => {
           sound('audio.' + key);
         }
       }
-      if (isPlaying && !isSeeking) AtlasLiveAudio.loop(sustaining, now, slots, project.files);
+      if (isPlaying && !isSeeking) AtlasLiveAudio.loop(sustaining.map(n => n.hold || n).filter(n => n.category !== 7), now, slots, project.files);
       lastTime = isPlaying && !isSeeking ? now : null;
     } finally {
       c.restore();

@@ -90,8 +90,12 @@ def prefab(path):
             e["height"] = curve(main["startSizeY"])
         if main["rotation3D"]:
             e["tilt"] = [curve(main[k]) for k in ("startRotationX", "startRotationY")]
-        if color["minMaxState"] == 3:
+        if color["minMaxState"] == 4:
+            e["randomGradient"] = gradient(color)
+        elif color["minMaxState"] == 2:
             e["minTint"] = vector(color["minColor"])
+        if not ps["autoRandomSeed"]:
+            e["seed"] = ps["randomSeed"]
         if uv["enabled"]:
             e["sheet"] = [uv["tilesX"], uv["tilesY"], curve(uv["startFrame"]),
                           curve(uv["frameOverTime"]), uv["cycles"]]
@@ -121,15 +125,17 @@ def prefab(path):
     return layers
 
 
-def clean(value):
+def clean(value, exact=False):
     if isinstance(value, dict):
-        return {k: clean(v) for k, v in value.items()}
+        # Sheet coordinates sit exactly on tile boundaries (e.g. 65/256). Rounding
+        # before the runtime floors the frame selects the preceding artwork.
+        return {k: clean(v, exact or k == "sheet") for k, v in value.items()}
     if isinstance(value, list):
-        return [clean(v) for v in value]
+        return [clean(v, exact) for v in value]
     if isinstance(value, float):
         if not math.isfinite(value):
             return None
-        return round(value, 7)
+        return value if exact else round(value, 7)
     return value
 
 

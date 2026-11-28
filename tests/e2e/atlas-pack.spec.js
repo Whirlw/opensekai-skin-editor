@@ -722,6 +722,85 @@ test('持续特效跨谱面连接点保持发射时钟，滑键闪光使用谱�
   expect(actual).toContainEqual([false, 0.06, 3, -Math.PI / 12, 7.5]);
 });
 
+test('隐藏长按段延续光束，图集 UV、宽滑键和重播随机遵循原版', async ({ page }) => {
+  await page.goto('/');
+  await page.click('#startupUseDefaultSkinBtn');
+  const notes = [
+    { id: 10, ticks: 480, category: 7, laneStart: 1, laneEnd: 2, type: 1, nextConnectionId: 11 },
+    { id: 11, ticks: 720, category: 13, laneStart: 3, laneEnd: 4, nextConnectionId: 12 },
+    { id: 12, ticks: 960, category: 5, laneStart: 5, laneEnd: 6, nextConnectionId: -1 },
+    { id: 13, ticks: 1440, category: 3, laneStart: 0, laneEnd: 11, nextConnectionId: -1 }
+  ];
+  await page.setInputFiles('#atlasChartInput', {
+    name: 'bursts.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ NoteList: notes }))
+  });
+  await expect(page.locator('#status')).toContainText('bursts.json');
+  await page.waitForFunction(() => AtlasScene.image('builtin:tex_note_common_all_v2.png')?.naturalWidth);
+  const measured = await page.evaluate(() => {
+    const c = document.createElement('canvas'), ctx = c.getContext('2d');
+    const emit = AtlasHitParticles.emit, draw = AtlasEffectSurface.draw;
+    const set = atlasParticleSets[0];
+    const flare = set['hitFx.flick.flash'].find(e => e.name === 'flare_01');
+    const sheet = set['hitFx.long.hold.aura'].find(e => e.name === 'aura');
+    const opts = AtlasHitParticles.options(6);
+    const atlas = AtlasScene.image('builtin:tex_note_common_all_v2.png');
+    let quad;
+    const holds = [], seeds = [];
+    try {
+      AtlasEffectSurface.draw = (_ctx, src, _pos, dx) => {
+        quad = { width: Math.hypot(...dx), rect: src.rect };
+        return true;
+      };
+      function inspect(layer, width, age = 0.125) {
+        quad = null;
+        opts.width = width;
+        emit(ctx, layer, age, opts, atlas, (img, rect) => ({ img, rect }), 4);
+        return quad;
+      }
+      const narrow = inspect(flare, 1), wide = inspect(flare, 12), uv = inspect(sheet, 1, 0.375).rect;
+      const colors = [];
+      const sparkle = set['hitFx.long.aura'].find(e => e.name === 'Particle');
+      emit(ctx, sparkle, 0.06, opts, atlas, (img, rect, tint) => {
+        colors.push(tint);
+        return { img, rect };
+      }, 4);
+      AtlasHitParticles.emit = (_ctx, layer, age, options, image, tile, seed) => {
+        if (options.holdBeam && layer.name === 'aura') holds.push([age, options.lane, options.width]);
+        if (layer === flare) seeds.push(seed);
+      };
+      const frame = ms => AtlasScene.draw(ctx, c.width, c.height, ms);
+      frame(875);
+      const active = holds.length;
+      frame(1100);
+      const afterTail = holds.length;
+      // A seek samples a burst. Crossing the same note on another run rerolls it.
+      isPlaying = true;
+      frame(1490); frame(1560); frame(1570);
+      isPlaying = false;
+      frame(1560); frame(1490);
+      isPlaying = true;
+      frame(1490); frame(1560);
+      return { active, afterTail, hold: holds[0], seeds, colors, narrow, wide, uv, size: atlas.naturalWidth };
+    } finally {
+      isPlaying = false;
+      AtlasHitParticles.emit = emit;
+      AtlasEffectSurface.draw = draw;
+    }
+  });
+  expect(measured.active).toBe(1);
+  expect(measured.afterTail).toBe(1);
+  expect(measured.hold).toEqual([0.375, 5, 2]);
+  expect(new Set(measured.colors.map(rgb => rgb.join(','))).size).toBeGreaterThan(1);
+  expect(measured.colors.every(([r, g, b]) => g > r && g > b)).toBe(true);
+  expect(measured.uv[0] / measured.size).toBe(1 / 32);
+  expect(measured.uv[1] / measured.size).toBe(2 / 8);
+  expect(measured.narrow.width).toBeGreaterThan(0);
+  expect(measured.wide.width).toBeCloseTo(measured.narrow.width, 5);
+  expect(measured.seeds).toHaveLength(4);
+  expect(new Set(measured.seeds.slice(0, 3)).size).toBe(1);
+  expect(measured.seeds[3]).not.toBe(measured.seeds[0]);
+});
+
 test('相邻半透明特效贯穿斜面和近裁剪面时连续采样当前图块', async ({ page }) => {
   await page.goto('/');
   const metrics = await page.evaluate(() => {
@@ -796,7 +875,7 @@ test('相邻半透明特效贯穿斜面和近裁剪面时连续采样当前图�
   }
 });
 
-test('跨轨地面闪光在轨道交界处只绘制一次，并止于判定线', async ({ page }) => {
+test('原版地面闪光的边缘跨过轨道交界和判定线', async ({ page }) => {
   await page.goto('/');
   const samples = await page.evaluate(() => {
     const sheet = document.createElement('canvas');
@@ -849,10 +928,12 @@ test('跨轨地面闪光在轨道交界处只绘制一次，并止于判定线',
     return measurements;
   });
   expect(samples.length).toBeGreaterThanOrEqual(4);
-  for (const [min, max, ...outside] of samples) {
+  for (const [min, max, left, right, front] of samples) {
+    // Unity BakeMesh gives a 0.896-unit strip on 0.84-unit lane spacing.
+    // The overlapping strip composites twice, and its front edge extends below z=0.
     expect(min).toBeGreaterThan(10);
-    expect(max - min).toBeLessThanOrEqual(2);
-    expect(outside).toEqual([0, 0, 0]);
+    expect(max).toBeCloseTo(255 - (255 - min) ** 2 / 255, 0);
+    expect([left, right, front]).toEqual([0, 0, min]);
   }
 });
 
@@ -1250,7 +1331,10 @@ test('两套点击模板的判定框宽度与轨道对齐，资源包缩放围�
     return out;
   });
   for (const [scale, left, right] of bounds) {
-    expect(Math.abs(right - left + 1 - 64 * scale)).toBeLessThanOrEqual(3);
+    const angle = 27.1 * Math.PI / 180, focal = 270 / Math.tan(25 * Math.PI / 180);
+    const depth = 5.32 / (Math.sin(angle) + Math.cos(angle) * (429.5 - 270) / focal);
+    const footprint = 1.8 * Math.SQRT1_2 * (88.26 / 128) * focal / depth;
+    expect(Math.abs(right - left + 1 - footprint * scale)).toBeLessThanOrEqual(2);
     expect(Math.abs((right + left) / 2 - 480)).toBeLessThan(2);
   }
 });

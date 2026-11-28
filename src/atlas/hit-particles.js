@@ -5,9 +5,6 @@ const AtlasHitParticles = (() => {
     cos = Math.cos(27.1 * rad);
   const focal = 540 / Math.tan(25 * rad),
     laneUnit = 0.84;
-  // OpenSekai ArtSource/Tools/Effects.cs measures one lane as 88.26 texels
-  // of the tap frame's 128-texel cell, on a prefab billboard of size 1.8.
-  const noteParticleScale = laneUnit / ((1.8 * 88.26) / 128);
   const zero = [0, 0, 0],
     right = [1, 0, 0],
     up = [0, 1, 0],
@@ -77,8 +74,11 @@ const AtlasHitParticles = (() => {
   }
   function random(seed) {
     return () => {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      return seed / 4294967296;
+      // Mulberry32 mixes adjacent particle seeds before sampling position and velocity.
+      seed = (seed + 0x6d2b79f5) >>> 0;
+      let value = Math.imul(seed ^ (seed >>> 15), seed | 1);
+      value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+      return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
     };
   }
   function pose(e, v, position = false) {
@@ -139,7 +139,9 @@ const AtlasHitParticles = (() => {
     const [p, dir] = spawn(e.shape, roll, beam);
     const velocity = pose(e, mul(dir, curve(e.speed, birthPhase, roll())));
     const colorMix = roll(),
-      startColor = e.tint.map((v, i) => mix(e.minTint?.[i] ?? v, v, colorMix));
+      startColor = e.randomGradient
+        ? [1, 2, 3].map(i => colorAt(e.randomGradient.rgb, colorMix, i)).concat(colorAt(e.randomGradient.alpha, colorMix, 1))
+        : e.tint.map((v, i) => mix(e.minTint?.[i] ?? v, v, colorMix));
     const track = {
       life,
       pick,
@@ -310,27 +312,10 @@ const AtlasHitParticles = (() => {
           width = b[0] / depth;
         const sh = Math.min(frameHeight, Math.abs((frameHeight * depth) / div));
         const sy = frameY + Math.max(0, Math.min(frameHeight - sh, t * frameHeight - sh / 2));
-        if (uv === fullFrame) {
-          c.drawImage(tile.canvas, sx, sy, sw, sh, x, row, width, 1);
-        } else {
-          // Adjacent lane lights share a pixel boundary. Keep the UV at each sample center
-          // unchanged when assigning the edge pixel to exactly one of the two lanes.
-          const leftPixel = Math.ceil(x - 0.5),
-            rightPixel = Math.ceil(x + width - 0.5);
-          const count = rightPixel - leftPixel;
-          if (count > 0)
-            c.drawImage(
-              tile.canvas,
-              sx + ((leftPixel - x) * sw) / width,
-              sy,
-              (count * sw) / width,
-              sh,
-              leftPixel,
-              row,
-              count,
-              1
-            );
-        }
+        // The GPU assigns a shared edge to one quad. Fractional Canvas2D
+        // rectangles antialias the edge twice, leaving a seam between lights.
+        const first = Math.ceil(x - 0.5), last = Math.ceil(x + width - 0.5);
+        if (last > first) c.drawImage(tile.canvas, sx, sy, sw, sh, first, row, last - first, 1);
       }
       c.restore();
       return;
@@ -424,8 +409,8 @@ const AtlasHitParticles = (() => {
     c.drawImage(scratch, 0, 0, w, h, left, top, w, h);
     c.restore();
   }
-  function place(v, opts, translate) {
-    const wide = [v[0] * opts.width, v[1], v[2]];
+  function place(v, opts, translate, widthScale = opts.width) {
+    const wide = [v[0] * widthScale, v[1], v[2]];
     const rotated = opts.angle ? euler(wide, 0, 0, opts.angle) : wide;
     const result = times(rotated, [opts.scale[0], opts.scale[1], 1]);
     return translate ? add(result, opts.anchor) : result;
@@ -448,22 +433,16 @@ const AtlasHitParticles = (() => {
     const rect = [(index % nx) * sw, Math.floor(index / nx) * sh, sw, sh];
     const tint = track.startColor
       .slice(0, 3)
-      .map((v, i) => Math.round(15 * v * (e.fade ? colorAt(e.fade.rgb, t, i + 1) : 1)) / 15);
+      .map((v, i) => Math.round(255 * v * (e.fade ? colorAt(e.fade.rgb, t, i + 1) : 1)) / 255);
     const src = AtlasEffectSurface.active(c) ? { img, rect, color: tint } : tile(img, rect, tint);
     const size = curve(e.size, phase, track.sizePick),
       grow = curve(e.grow ?? 1, t, pick);
     const holdSheet = opts.holdBeam && e.name === 'aura';
     const width = (holdSheet ? laneUnit : size) * grow;
-    let height = curve(e.height ?? e.size, phase, track.sizePick) * curve(e.growY ?? e.grow ?? 1, t, pick);
+    const height = curve(e.height ?? e.size, phase, track.sizePick) * curve(e.growY ?? e.grow ?? 1, t, pick);
     let xAxis = right,
       yAxis = up;
-    let spin = curve(e.spin, phase, track.spinPick) + age * curve(e.angular ?? 0, t, pick);
-    if (e.mode === 1) {
-      const vx = velocity[0],
-        vy = velocity[1] * cos + velocity[2] * sin;
-      spin += Math.atan2(-vx, vy);
-      height = Math.abs(height * e.stretch[0] + Math.hypot(...velocity) * e.stretch[1]);
-    }
+    const spin = curve(e.spin, phase, track.spinPick) + age * curve(e.angular ?? 0, t, pick);
     if (e.mode === 2 || e.mode === 4) yAxis = forward;
     else if (!e.local) yAxis = [0, cos, sin];
     const tiltX = curve(e.tilt?.[0] ?? 0, phase, pick),
@@ -478,44 +457,37 @@ const AtlasHitParticles = (() => {
     const pivot = beam ? [e.pivot[0], 0.5] : e.pivot;
     c.globalAlpha = Math.min(1, alpha);
     c.globalCompositeOperation = e.additive ? 'lighter' : 'source-over';
-    if (opts.laneFloor && e.mode === 2) {
-      // The prefab floor strip is wider than one effect lane (1.267 vs 0.84), and
-      // extends in front of z=0. Intersect it in emitter space, retaining atlas UVs.
-      const axisX = mul(axis(right), width),
-        axisZ = mul(axis(up), height);
-      const left = p[0] + axisX[0] * (pivot[0] - 0.5);
-      const far = p[2] + axisZ[2] * (pivot[1] + 0.5);
-      const x0 = Math.max(left, -laneUnit / 2),
-        x1 = Math.min(left + axisX[0], laneUnit / 2);
-      const near = Math.max(0, far - axisZ[2]);
-      if (x1 <= x0 || far <= near) return;
-      const uv = [(x0 - left) / axisX[0], 0, (x1 - x0) / axisX[0], (far - near) / axisZ[2]];
-      quad(
-        c,
-        src,
-        place([(x0 + x1) / 2, p[1], (far + near) / 2], opts, true),
-        place([x1 - x0, 0, 0], opts, false),
-        place([0, 0, far - near], opts, false),
-        [0, 0],
-        uv
-      );
+    // Unity's horizontal billboard spans size / sqrt(2) on each ground axis.
+    // The upright billboard spans the full particle size. The emitter position is
+    // already in world units and must not be multiplied by either size factor.
+    const factor = e.mode === 2 ? Math.SQRT1_2 : 1;
+    // Only Hierarchy scaling stretches the emitted billboard with the controller.
+    // Local emitters inherit the position of their transform, even on a wide flick.
+    const widthScale = e.hierarchy || e.pose.length === 1 ? opts.width : 1;
+    const emitterOffset = opts.width !== widthScale ? pose(e, zero, true)[0] * (opts.width - widthScale) : 0;
+    const center = place([p[0] * widthScale + emitterOffset, p[1], p[2]], opts, true, 1);
+    if (e.world && opts.birthLane) center[0] += (opts.birthLane(age) - opts.lane) * laneUnit;
+    if (e.mode === 1) {
+      // BakeMesh puts the U=0 edge at the particle and extends U along
+      // the reverse velocity. Negative velocityScale reverses the tail.
+      const speed = Math.hypot(...velocity);
+      if (speed < 1e-8) return;
+      const back = mul(velocity, -1 / speed);
+      const normal = cross([0, -sin, cos], back);
+      const crossSize = Math.hypot(...normal);
+      if (crossSize < 1e-8) return;
+      const scale = e.hierarchy ? e.pose.reduce((s, part) => times(s, part[2]), [1, 1, 1]) : e.pose[0][2];
+      const dx = place(mul(back, height * scale[1] * e.stretch[0] + speed * e.stretch[1]), opts, false, widthScale);
+      const dy = place(mul(normal, width * scale[0] / crossSize), opts, false, widthScale);
+      quad(c, src, add(center, mul(dx, 0.5)), dx, dy, pivot);
       return;
     }
-    // Size the burst around its hit point before applying the pack layout. A held
-    // sheet has an explicit lane width; its horizontal span follows the note.
-    const scale = opts.laneFloor || e.mode === 4 ? 1 : noteParticleScale;
-    // Adjacent tap auras meet because their prefab widths exceed the 0.84 lane spacing.
-    // The tap-frame artwork calibration only sizes the surrounding burst horizontally.
-    const tapSheet = opts.tapAura && (e.name === 'aura' || e.name === 'aura_add');
-    const displayWidth = holdSheet || tapSheet ? width : width * scale;
-    const center = place(mul(p, scale), opts, true);
-    if (e.world && opts.birthLane) center[0] += (opts.birthLane(age) - opts.lane) * laneUnit;
     quad(
       c,
       src,
       center,
-      place(mul(axis(right), displayWidth), opts, false),
-      place(mul(axis(up), height * scale), opts, false),
+      place(mul(axis(right), width * factor), opts, false, widthScale),
+      place(mul(axis(up), height * factor), opts, false, widthScale),
       pivot
     );
   }
