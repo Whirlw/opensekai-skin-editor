@@ -98,6 +98,8 @@ SOFTWARE.
 
 默认打歌背景「远光」的底图、封面框、封面暗纱及其倒影贴图来自 [OpenSekai Atlas 1e4c640](https://github.com/Whirlw/opensekai-atlas/tree/1e4c6409e63957efdd225433d14f9be84e783ed5)。
 
+普通 COMBO 字样及数字 0–9 来自 [OpenSekai Atlas 1f1390b](https://github.com/Whirlw/opensekai-atlas/tree/1f1390bf559b21af4c8f80682441a84ee0f814cd)。
+
 槽位标识及测试样包来自 [OpenSekai Atlas](https://github.com/Whirlw/opensekai-atlas/tree/e6a02b80f844eaeb5ad9a49b24732a4afdddaaf4)。
 
 ```text
