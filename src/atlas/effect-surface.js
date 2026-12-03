@@ -278,12 +278,12 @@ function createAtlasEffectSurface() {
     batchTexture = null;
     return true;
   }
-  function holdStrip(img, mix, tint, a, b, leftA, rightA, leftB, rightB, u0, u1) {
+  function holdStrip(img, mix, tintA, a, b, leftA, rightA, leftB, rightB, u0, u1, tintB = tintA) {
     selectTexture(img);
     let i = count++ * 4 * stride;
     for (let corner = 0; corner < 4; corner++) {
       const end = corner >= 2, right = corner & 1;
-      const p = end ? b : a;
+      const p = end ? b : a, tint = end ? tintB : tintA;
       const l = end ? leftB : leftA, r = end ? rightB : rightA;
       const width = Math.max(Math.abs(r - l), 0.0001);
       vertices[i++] = right ? r : l;

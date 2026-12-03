@@ -1,4 +1,8 @@
 // Convert the playable entities used by the promo into the editor's common timing model.
+// NextRushConnectorSegment.GuideColor: Guides 101–108 (neutral, red, green, blue, yellow, purple, cyan, black).
+const guideSwatches = [[237, 237, 237, 255], [214, 115, 123, 255], [99, 255, 172, 252], [115, 123, 214, 255],
+  [255, 205, 53, 252], [214, 115, 205, 255], [115, 172, 214, 255], [0, 0, 0, 255]];
+const isGuide = kind => kind >= 101 && kind <= 108;
 function parseLiveScore(input) {
   const score = typeof input === 'string' ? JSON.parse(input) : input;
   if (!Array.isArray(score?.entities)) return parseAtlasScore(score);
@@ -36,7 +40,9 @@ function parseLiveScore(input) {
         (segmentKind >= 11 && segmentKind <= 18 || segmentKind >= 21 && segmentKind <= 28 ||
          segmentKind >= 101 && segmentKind <= 108)))
       throw new Error('Unsupported NextRUSH segmentKind: ' + segmentKind);
-    const n = {id: notes.length, ticks, category: category[type], type: Number(e.archetype.startsWith('Critical')),
+    const segmentAlpha = d.segmentAlpha ?? 1;
+    if (!(segmentAlpha >= 0 && segmentAlpha <= 3.4e38)) throw new Error('Invalid NextRUSH segmentAlpha: ' + segmentAlpha);
+    const n = {segmentAlpha,id: notes.length, ticks, category: category[type], type: Number(e.archetype.startsWith('Critical')),
       direction: d.direction || 0, laneStart: 6 + d.lane - d.size, laneEnd: 5 + d.lane + d.size,
       noteLineType: ease === 8 ? 'sineInOut' : 0, next: d.next, group: d['#TIMESCALE_GROUP'],
       damage: type === 'DamageNote', style, segmentKind, effectKind: d.effectKind ?? 0};
@@ -46,10 +52,18 @@ function parseLiveScore(input) {
   for (const edge of connectors) {
     const head = references.get(edge.head), source = references.get(edge.segmentHead);
     if (head && source) head.edgeKind = source.segmentKind;
+    if (head) head.edge = {tail: references.get(edge.tail), segmentHead: source ?? head,
+      segmentTail: references.get(edge.segmentTail) ?? references.get(edge.tail)};
   }
   for (const n of notes) {
     if (n.next != null && !references.has(n.next)) throw new Error('Missing NextRUSH note: ' + n.next);
     n.nextConnectionId = references.get(n.next)?.id ?? -1;
+    // A Guide (segmentKind 101–108) has no judgment, combo, sustain or hold texture.
+    if (n.nextConnectionId >= 0 && isGuide(n.edgeKind ?? n.segmentKind)) {
+      if (n.category !== category.AnchorNote)
+        throw new Error('Unsupported NextRUSH Guide starting at a playable note');
+      n.category = 9;
+    }
   }
   const offset = score.bgmOffset ?? 0;
   const timing = parseAtlasScore({NoteList: notes, MusicScoreEventDataList: tempo}, offset);
@@ -72,6 +86,19 @@ function parseLiveScore(input) {
     if (kind === 1 || kind === 2 || kind >= 11 && kind <= 28) {
       n.segmentStyle = kind < 10 ? 0 : kind % 10;
       n.segmentCritical = kind === 2 || kind >= 21;
+    } else if (source.category === 9) {
+      // OpenSekai fills a Guide with the NextRUSH+ v3 swatch and fades it between the style endpoints.
+      const {tail, segmentHead, segmentTail} = source.edge ?? {tail: notes[source.nextConnectionId]};
+      const at = point => {
+        const head = segmentHead ?? source, end = segmentTail ?? tail;
+        const from = timing.notes[head.id].start, to = timing.notes[end.id].start;
+        const progress = point === head ? 0 : point === end ? 1 : from === to ? 0.5
+          : Math.min(1, Math.max(0, (timing.notes[point.id].start - from) / (to - from)));
+        const alpha = head.segmentAlpha;
+        return alpha + (end.segmentAlpha - alpha) * progress;
+      };
+      n.guideTint = guideSwatches[kind - 101].map(v => v / 255);
+      n.guideAlpha = [at(source), at(tail)];
     }
     if (n.holdRole === 'head' && n.hold) n.hold.style = n.style;
     if (source.group === undefined) continue;

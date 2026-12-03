@@ -585,6 +585,7 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
       // NoteLineView maps one longitudinal UV range across the entire connected hold.
       p.along = n.hold ? (n.holdIndex + f) / n.hold.segments.length : f;
       p.w = (p.w - thickness * p.p) * (v?.scale?.[0] ?? 1);
+      p.f = f;
       return p;
     }
     // NoteLineView uses two 0.4-world-unit borders and stitches their inner edges.
@@ -599,6 +600,11 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     const band = source ? holdBand(source.img, source.rect, n.segmentCritical ?? owner.critical, pressed, mesh) : null;
     const steps = Math.max(1, Math.ceil((100 * (end - start)) / (n.end - n.start)));
     const tint = band ? white : n.critical ? guideGold : guideGreen;
+    // NextRUSH Guides interpolate their authored alpha per vertex (NoteLineView.SampleNativeSegment).
+    const native = !band && n.guideTint;
+    const tintAt = p => native ? [n.guideTint[0], n.guideTint[1], n.guideTint[2],
+      n.guideTint[3] * Math.min(1, Math.max(0, n.guideAlpha[0] + (n.guideAlpha[1] - n.guideAlpha[0]) * p.f))] : tint;
+    if (native && !(n.guideAlpha[0] > 0 || n.guideAlpha[1] > 0)) return;
     const edgeScale = 0.4 * ppu * (v?.scale?.[0] ?? 1);
     const mix = Math.round(pressed * 255) / 255;
     const matrix = c.getTransform();
@@ -628,7 +634,7 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
           AtlasEffectSurface.holdStrip(band, mix, tint, prev, cur, l0, r0, l1, r1, 0.125, 0.875);
           AtlasEffectSurface.holdStrip(band, mix, tint, prev, cur,
             r0, r0 + prev.p * edgeScale, r1, r1 + cur.p * edgeScale, 0.875, 1);
-        } else AtlasEffectSurface.holdStrip(solidBand, 0, tint, prev, cur, l0, r0, l1, r1, 0, 1);
+        } else AtlasEffectSurface.holdStrip(solidBand, 0, tintAt(prev), prev, cur, l0, r0, l1, r1, 0, 1, tintAt(cur));
         prev = cur;
         continue;
       }
@@ -641,6 +647,10 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
         const w = (prev.w + (cur.w - prev.w) * k) * matrix.a;
         const left = x - w / 2, right = x + w / 2;
         if (!band) {
+          if (native) {
+            const [r, g, b, a] = tintAt({f: prev.f + (cur.f - prev.f) * k});
+            c.fillStyle = `rgba(${r * 255},${g * 255},${b * 255},${a})`;
+          }
           c.fillRect(left, row, w, 1);
           continue;
         }

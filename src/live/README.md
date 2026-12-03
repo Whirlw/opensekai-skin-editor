@@ -24,6 +24,8 @@ live.dispose();
 
 键面和击中粒子取音符自身的 `style`。0 使用原图，1–8 依次为中性、红、绿、蓝、黄、紫、青、黑。条身和持续粒子取连接的 `segmentHead.segmentKind`，普通彩色段使用 11–18，高亮彩色段使用 21–28。移动中的长条头优先取当前连接段的颜色，普通段回退到头键样式。省略颜色字段时沿用原美术，无法识别的颜色编号在加载时抛错。上游选择皮肤内的样式变体，Atlas 使用当前资源包的图像和 OpenSekai 的调色规则。[上游音符样式](https://github.com/UntitledCharts/sonolus-next-rush-engine/blob/5dd119156a7f9041403086134cd0a10c66a3d4c1/sekai/lib/note_style.py) · [上游连接样式](https://github.com/UntitledCharts/sonolus-next-rush-engine/blob/5dd119156a7f9041403086134cd0a10c66a3d4c1/sekai/lib/connector.py)
 
+`segmentKind` 101–108 是 Guide，颜色依次为中性、红、绿、蓝、黄、紫、青、黑。它和 OpenSekai 一样用 NextRUSH+ v3 参考皮肤的纯色色板填满谱面宽度，不用长条贴图，透明度在样式端点的 `segmentAlpha`（缺省 1）之间逐顶点插值。Guide 没有判定、连击、持续音和粒子。目前只支持从 `AnchorNote` 出发的 Guide，从可判定音符出发的在加载时抛错。色板取自 OpenSekai 的 `NextRushConnectorSegment.GuideColor`。
+
 可判定的独立伤害键在 `live.notes` 中标为 `kind: 'damage'`。自动游玩成功避开时计一次连击，默认静音，不触发判定字、粒子或同按线。显式指定其他击中音的谱面保留该声音。伤害键在目标时刻退场；此后 `notePose` 仍返回沿轨道外推的字幕坐标，`visible` 为 `false`。同拍普通音符独立处理。[上游游玩判定](https://github.com/UntitledCharts/sonolus-next-rush-engine/blob/5dd119156a7f9041403086134cd0a10c66a3d4c1/sekai/play/note.py#L1227-L1235) · [上游自动演示退场时间](https://github.com/UntitledCharts/sonolus-next-rush-engine/blob/5dd119156a7f9041403086134cd0a10c66a3d4c1/sekai/watch/note.py#L395-L413)
 
 ```js
