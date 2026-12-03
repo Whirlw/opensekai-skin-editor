@@ -25,7 +25,8 @@ export async function createAtlasLive({assetsBase = new URL('.', import.meta.url
     if (n.hold && !seeds.has(n.hold)) seeds.set(n.hold, seed);
   });
   const offline = {chart: {atlasNotes: timing.notes, atlasScroll: timing.scroll, atlasDisplayLead: timing.displayLead,
-    atlasGridCount: timing.gridCount, atlasGridTotal: timing.gridTotal}, scrollSpeed,
+    atlasGridCount: timing.gridCount, atlasGridTotal: timing.gridTotal,
+    atlasSimLines: timing.simLines}, scrollSpeed,
     bgDim: Math.max(0, Math.min(100, bgDim)), jacket, images, seeds};
   let surface = createAtlasEffectSurface(), scene, scratch, gpuScratch;
   const staticPlates = new Map();

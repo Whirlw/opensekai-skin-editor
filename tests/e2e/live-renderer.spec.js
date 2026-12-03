@@ -242,3 +242,51 @@ test('长条端点、条身和持续粒子分别取色，分类可往返内置�
   },skin);
   expect(result).toEqual(Array(result.length).fill(true));
 });
+
+test('NextRUSH 缓动、附着点、隐藏节点连击和手写同按线与游戏一致', async ({page}) => {
+  await boot(page);
+  const result = await page.evaluate(async () => {
+    const entity = (archetype, fields, name) => ({archetype, name, data:Object.entries(fields).map(([name, value]) =>
+      typeof value === 'string' ? {name, ref:value} : {name, value})});
+    const hold = (ease, extra = []) => [
+      entity('NormalHeadTapNote', {'#BEAT':2, lane:-4, size:1, connectorEase:ease, next:'t'}, 'h'),
+      entity('NormalTailReleaseNote', {'#BEAT':4, lane:4, size:1, activeHead:'h'}, 't'),
+      entity('Connector', {head:'h', tail:'t', activeHead:'h', activeTail:'t', segmentHead:'h', segmentTail:'t'}), ...extra];
+    const make = entities => factory({chart:{entities}});
+    const checks = {};
+    // connectorEase 2 is in (quad), 3 out: a quarter of the way the head is 1/16 and 7/16 across.
+    for (const [ease, k] of [[1, .25], [2, .0625], [3, .4375]]) {
+      const l = await make(hold(ease)), head = l.notes.find(n => n.holdRole === 'head');
+      const at = l.notePose(head, 1250).anchorX, from = l.notePose(head, 1000).anchorX;
+      const to = l.notePose(l.notes.find(n => n.holdRole === 'tail'), 2000).anchorX;
+      checks['ease' + ease] = Math.abs((at - from) / (to - from) - k) < 0.02;
+      l.dispose();
+    }
+    // An attached tick lies on the eased connector whatever lane it was written with.
+    const attached = await make(hold(2, [entity('NormalTickNote', {'#BEAT':3, lane:5, size:3, isAttached:1, attachHead:'h', attachTail:'t'})]));
+    const free = await make(hold(2, [entity('NormalTickNote', {'#BEAT':3, lane:-2, size:1})]));
+    const tickOf = l => l.notes.find(n => n.start === 1500 && n.holdRole !== 'head');
+    checks.attached = Math.abs(attached.notePose(tickOf(attached), 1400).anchorX - free.notePose(tickOf(free), 1400).anchorX) < 0.5;
+    // A hidden tick is judged: one more combo after it, nothing drawn before it.
+    const c = context(), sample = (l, t, k) => { l.draw(c, t, {layers:layer(k)}); return bytes(c); };
+    const plain = await make(hold(1)), hidden = await make(hold(1, [entity('TransientHiddenTickNote', {'#BEAT':3, isAttached:1, attachHead:'h', attachTail:'t'})]));
+    checks.hiddenBefore = !maxDiff(sample(plain, 1450, 'combo'), sample(hidden, 1450, 'combo'));
+    checks.hiddenAfter = !!maxDiff(sample(plain, 1550, 'combo'), sample(hidden, 1550, 'combo'));
+    checks.hiddenNotes = !maxDiff(sample(plain, 1450, 'notes'), sample(hidden, 1450, 'notes'));
+    // Authored SimLines replace the automatic one at their beat.
+    const chord = [-4, 0, 4].map((lane, i) => entity('NormalTapNote', {'#BEAT':2, lane, size:1}, 'n' + i));
+    const sim = (a, b) => entity('SimLine', {left:a, right:b});
+    const auto = await make(chord), wide = await make([...chord, sim('n0', 'n2')]), short = await make([...chord, sim('n0', 'n1')]);
+    checks.simSame = !maxDiff(sample(auto, 900, 'notes'), sample(wide, 900, 'notes'));
+    checks.simShort = !!maxDiff(sample(auto, 900, 'notes'), sample(short, 900, 'notes'));
+    for (const l of [attached, free, plain, hidden, auto, wide, short]) l.dispose();
+    for (const [name, entities] of [['across', [...chord, entity('NormalTapNote', {'#BEAT':3, lane:0, size:1}, 'late'), sim('n0', 'late')]],
+      ['skip', [...chord, entity('#TIMESCALE_CHANGE', {'#BEAT':0, '#TIMESCALE':1, '#TIMESCALE_SKIP':1})]]]) {
+      try { (await make(entities)).dispose(); checks[name] = false; }
+      catch (err) { checks[name] = /Unsupported NextRUSH/.test(err.message); }
+    }
+    return checks;
+  });
+  expect(result).toEqual(Object.fromEntries(Object.keys(result).map(k => [k, true])));
+  expect(Object.keys(result).length).toBe(11);
+});

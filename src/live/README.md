@@ -11,7 +11,7 @@ const pose = live.notePose(live.notes[0], 3950.5);
 live.dispose();
 ```
 
-- `chart` 接受独立 Atlas NoteList 对象或其 JSON 字符串，也可直接传入宣传片的 `score.next-rush.json`。适配其中的 BPM、浮点轨宽、长条引用、分组阶梯变速、bgmOffset、滑键方向、彩色长条及独立伤害键。
+- `chart` 接受独立 Atlas NoteList 对象或其 JSON 字符串，也可直接传入宣传片的 `score.next-rush.json`。适配其中的 BPM、浮点轨宽、长条引用、分组阶梯变速、bgmOffset、滑键方向、彩色长条、Guide、独立伤害键、连接缓动、附着点、隐藏节点和同按线。
 - `pack` 接受 Atlas ZIP 的 Blob 或 ArrayBuffer，缺省使用内置贴图。创建完成后所有贴图均已解码。封面 ImageBitmap 由调用方持有和关闭。实例拥有自己的状态、贴图和 GL 上下文。结束时调用 `dispose()`。
 - 时间单位为毫秒，含小数和负数。音符位置连续。粒子出生对齐 60 Hz，运动在 60 Hz 积分点之间插值，按音符确定种子。音效表沿用编辑器单位，`start/end` 为**秒**，`key` 为槽位名。
 - `geometry` 使用 1920×1080 舞台坐标。含 `vanishingPoint, judgeY, laneCount, laneWidth, approachMs, approach(msBeforeHit)`。通用 approach 为正常流速音符；谱面变速与特定音符速度请使用 `notePose`。`notes` 以击中时间排序，`start/end` 为毫秒，`holdRole` 区分头、连接点和尾。`notePose` 的 x/y 为音符主体贴图包围盒中心（不含独立箭头和粒子），anchorX/anchorY 是轨道投影中心，width 为投影轨宽，bounds 为主体边界，visible 以参考舞台为准。
@@ -25,6 +25,15 @@ live.dispose();
 键面和击中粒子取音符自身的 `style`。0 使用原图，1–8 依次为中性、红、绿、蓝、黄、紫、青、黑。条身和持续粒子取连接的 `segmentHead.segmentKind`，普通彩色段使用 11–18，高亮彩色段使用 21–28。移动中的长条头优先取当前连接段的颜色，普通段回退到头键样式。省略颜色字段时沿用原美术，无法识别的颜色编号在加载时抛错。上游选择皮肤内的样式变体，Atlas 使用当前资源包的图像和 OpenSekai 的调色规则。[上游音符样式](https://github.com/UntitledCharts/sonolus-next-rush-engine/blob/5dd119156a7f9041403086134cd0a10c66a3d4c1/sekai/lib/note_style.py) · [上游连接样式](https://github.com/UntitledCharts/sonolus-next-rush-engine/blob/5dd119156a7f9041403086134cd0a10c66a3d4c1/sekai/lib/connector.py)
 
 `segmentKind` 101–108 是 Guide，颜色依次为中性、红、绿、蓝、黄、紫、青、黑。它和 OpenSekai 一样用 NextRUSH+ v3 参考皮肤的纯色色板填满谱面宽度，不用长条贴图，透明度在样式端点的 `segmentAlpha`（缺省 1）之间逐顶点插值。Guide 没有判定、连击、持续音和粒子。目前只支持从 `AnchorNote` 出发的 Guide，从可判定音符出发的在加载时抛错。色板取自 OpenSekai 的 `NextRushConnectorSegment.GuideColor`。
+
+### NextRUSH+ 缓动、附着点、隐藏节点和同按线
+
+以下按 OpenSekai 的 `NextRushChartLoader` 处理，宣传片的手写谱面（MikuMikuWorld4UC 导出）会用到：
+
+- `connectorEase` 接受 0–41，曲线照搬 `NextRushScrollTimeline.EaseValue`：1 线性；2 起每四个一组依次为 in、out、in-out、out-in，组别为 quad、sine、cubic、quart、quint、expo、circ、back、elastic；38 不动、39 终点、40 阶跃、41 中点。注意 NextRUSH 的 2 是 in（u²）、3 是 out，和 Atlas `noteLineType` 的编号相反。连接的车道按连接头的缓动插值，长条、Guide、持续粒子和 `notePose` 一致。
+- 附着点（`isAttached` 加 `attachHead`/`attachTail`）忽略自身写的 `lane`/`size`，按时间比例落在头尾之间的缓动曲线上；头本身附着时沿用头继承的缓动。附着点之间的每一段取整条曲线的对应部分，画出来的仍是游戏的那一条曲线。
+- `TransientHiddenTickNote` 不画、不出声，但计一次判定和连击。NextRUSH 长条没有 Atlas 的半拍连击格子，连击只来自谱面里的节点（`ScoreLogic` 对 NextRUSH 跳过格子）。
+- `SimLine` 按谱面连线，替代同一时刻的自动同按线；一端是锚点或隐藏节点时不画线，但该时刻也不再画自动线。两端不同时刻的同按线、非零的 `#TIMESCALE_SKIP` 和 `hideNotes` 尚不支持，加载时抛错。
 
 可判定的独立伤害键在 `live.notes` 中标为 `kind: 'damage'`。自动游玩成功避开时计一次连击，默认静音，不触发判定字、粒子或同按线。显式指定其他击中音的谱面保留该声音。伤害键在目标时刻退场；此后 `notePose` 仍返回沿轨道外推的字幕坐标，`visible` 为 `false`。同拍普通音符独立处理。[上游游玩判定](https://github.com/UntitledCharts/sonolus-next-rush-engine/blob/5dd119156a7f9041403086134cd0a10c66a3d4c1/sekai/play/note.py#L1227-L1235) · [上游自动演示退场时间](https://github.com/UntitledCharts/sonolus-next-rush-engine/blob/5dd119156a7f9041403086134cd0a10c66a3d4c1/sekai/watch/note.py#L395-L413)
 

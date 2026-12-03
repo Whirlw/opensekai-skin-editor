@@ -553,7 +553,7 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     return band.canvas;
   }
   function laneProgress(lineType, f) {
-    if (lineType === 'sineInOut') return (1 - Math.cos(Math.PI * f)) / 2; // NextRUSH sine in/out
+    if (typeof lineType === 'object' && lineType) return nextRushSpan(lineType, f); // NextRUSH connectorEase
     return lineType === 2 ? f * f : lineType === 1 ? 1 - (1 - f) ** 2 : f;
   }
   const solidBand = document.createElement('canvas');
@@ -1502,8 +1502,17 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
         for (let k = last; k >= 0 && visuals[k].start === n.start; k--)
           if (!visuals[k].hidden) chord.push(visuals[k]);
         chord.sort((a, b) => a.lane - b.lane);
-        const paired = chord.filter(member => member.kind !== 'damage');
-        if (paired.length > 1) pairLine(c, paired[0], paired.at(-1), now, span, previousStrips);
+        // A NextRUSH chart's own SimLines replace the automatic line at their time.
+        const authored = chart?.atlasSimLines?.get(n.start);
+        if (authored) {
+          for (const ids of authored) {
+            const ends = ids.map(id => chord.find(member => member.id === id));
+            if (ends.every(Boolean)) pairLine(c, ...ends.sort((a, b) => a.lane - b.lane), now, span, previousStrips);
+          }
+        } else {
+          const paired = chord.filter(member => member.kind !== 'damage');
+          if (paired.length > 1) pairLine(c, paired[0], paired.at(-1), now, span, previousStrips);
+        }
         for (const member of chord) head(c, member, now, span);
         while (j < visible.length && visuals[visible[j]].start === n.start) j++;
       }

@@ -1,3 +1,36 @@
+// NextRUSH connectorEase 0–41, as OpenSekai evaluates it (NextRushScrollTimeline.EaseValue): 1 linear, then
+// in / out / in-out / out-in for quad, sine, cubic, quart, quint, expo, circ, back and elastic from 2, and
+// 38 none, 39 end, 40 step, 41 middle.
+function nextRushEase(ease, u) {
+  const back = (u, s) => u * u * (1 + (s + 1) * (u - 1));
+  const elastic = (u, p) => u === 0 || u === 1 ? u : -(2 ** (10 * u - 10)) * Math.sin((u - 1 - p / 4) * 2 * Math.PI / p);
+  const curve = (family, u) => [u => u * u, u => 1 - Math.cos(u * Math.PI / 2), u => u ** 3, u => u ** 4, u => u ** 5,
+    u => u === 0 ? 0 : 2 ** (10 * u - 10), u => 1 - Math.sqrt(Math.max(0, 1 - u * u)), u => back(u, 1.70158),
+    u => elastic(u, 0.3)][family](u);
+  if (ease === 0 || ease === 38) return 0;
+  if (ease === 1) return u;
+  if (ease === 32) { const b = back(u <= 0.5 ? 2 * u : 2 - 2 * u, 1.70158 * 1.525) / 2; return u <= 0.5 ? b : 1 - b; }
+  if (ease === 36) { const e = elastic(u <= 0.5 ? 2 * u : 2 - 2 * u, 0.45) / 2; return u <= 0.5 ? e : 1 - e; }
+  if (ease === 39) return 1;
+  if (ease === 40) return u < 0.5 ? 0 : 1;
+  if (ease === 41) return 0.5;
+  const family = Math.floor((ease - 2) / 4);
+  switch ((ease - 2) % 4) {
+    case 0: return curve(family, u);
+    case 1: return 1 - curve(family, 1 - u);
+    case 2: return u <= 0.5 ? curve(family, 2 * u) / 2 : 1 - curve(family, 2 - 2 * u) / 2;
+    default: return u <= 0.5 ? (1 - curve(family, 1 - 2 * u)) / 2 : (1 + curve(family, 2 * u - 1)) / 2;
+  }
+}
+// A piece of a NextRUSH connector from fraction `from` to `to` of the whole: its share of the whole curve,
+// rescaled to the piece (NextRushConnectorSegment.Progress).
+function nextRushSpan({ease, from, to}, f) {
+  f = Math.min(1, Math.max(0, f));
+  if (from === 0 && to === 1) return nextRushEase(ease, f);
+  if (ease === 0 || ease === 38) return 0;
+  const end = v => v <= 0 ? 0 : v >= 1 ? 1 : nextRushEase(ease, v), first = end(from), extent = end(to) - first;
+  return extent === 0 ? f : (nextRushEase(ease, from + (to - from) * f) - first) / extent;
+}
 function parseAtlasScore(score, fillerSec = 0) {
   const list = score.NoteList?.$values ?? score.NoteList;
   if (!Array.isArray(list) || !list.length) throw new Error('需要包含 NoteList 的 Atlas score.json');
@@ -106,6 +139,8 @@ function parseAtlasScore(score, fillerSec = 0) {
     if (incoming.has(head.id) || head.nextConnectionId == null || head.nextConnectionId < 0) continue;
     const owner = segments.get(head.id);
     const hasComboGrid = [1, 6, 7].includes(owner.category);
+    // NextRUSH holds have no beat grid: their ticks, hidden ones included, are the judgments (comboTicks).
+    const gridded = hasComboGrid && score.comboGrid !== false;
     const hold = {
       start: owner.start, category: owner.category, kind: owner.kind, critical: owner.critical,
       active: hasComboGrid && !head.isSkip && !head.isDecoration,
@@ -124,7 +159,7 @@ function parseAtlasScore(score, fillerSec = 0) {
         hold.segments.push({ start, end, lane, width, endLane, endWidth, lineType });
       }
       note = byId.get(note.nextConnectionId);
-      if (!hasComboGrid || !note) continue;
+      if (!gridded || !note) continue;
       const skippedCombo = note.isSkip && (note.noteBaseType === 7 || note.category === 12);
       if (skippedCombo && !note.isDecoration) extraJudgments.push(time(note.ticks));
       if (!skippedCombo || note.nextConnectionId < 0) {
@@ -138,6 +173,7 @@ function parseAtlasScore(score, fillerSec = 0) {
       }
     }
   }
+  for (const ticks of score.comboTicks ?? []) extraJudgments.push(time(ticks));
   let rate = 0,
     count = 0,
     prev = 0;
