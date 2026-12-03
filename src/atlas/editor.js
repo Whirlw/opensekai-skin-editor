@@ -103,8 +103,9 @@
     render();
     status(message);
   }
-  function showDialog(name, nodes, apply, wide = false) {
+  function showDialog(name, nodes, apply, wide = false, submit = '应用') {
     $('dialogTitle').textContent = name;
+    $('dialogForm').querySelector('button[type="submit"]').textContent = submit;
     $('dialogBody').replaceChildren(...nodes);
     $('dialogError').textContent = '';
     $('dialog').classList.toggle('wide', wide);
@@ -679,11 +680,39 @@
   function setWorkspaceAvailable(ready) {
     for (const id of ['exportSkinBtn', 'openSkinEditorBtn', 'openTextureImageEditorBtn']) $(id).disabled = !ready;
     $('atlasSceneSettings').hidden = !ready;
-    legacyExport.disabled = !ready;
     capture.disabled = !ready;
   }
+  function confirmUnknownSlots(name, labels) {
+    return new Promise(resolve => {
+      let accepted = false;
+      const list = el('ul', undefined, 'dialog-list');
+      list.append(...labels.map(label => el('li', label)));
+      showDialog(
+        '发现未知槽位',
+        [el('p', name + ' 含有 ' + labels.length + ' 个当前游戏不支持的槽位（例如已移除的语音）。丢弃后继续导入？', 'dialog-note'), list],
+        () => {
+          accepted = true;
+        },
+        false,
+        '丢弃并导入'
+      );
+      $('dialog').addEventListener('close', () => resolve(accepted), { once: true });
+    });
+  }
   function importPack(file) {
-    return run(async () => installPack(await AtlasArchive.read(file), '已导入 ' + file.name, true));
+    return run(async () => {
+      let dropped = 0;
+      const next = await AtlasArchive.read(file, labels => {
+        dropped = labels.length;
+        return confirmUnknownSlots(file.name, labels);
+      });
+      if (!next) {
+        status('已取消导入 ' + file.name);
+        return;
+      }
+      // The trimmed pack differs from the file, so it counts as unexported.
+      await installPack(next, '已导入 ' + file.name + (dropped ? '，已丢弃 ' + dropped + ' 个未知槽位' : ''), !dropped);
+    });
   }
   $('zipInput').onchange = e => {
     const file = e.target.files[0];
@@ -708,10 +737,7 @@
       run(() => installPack(next, '已新建资源包', false));
     });
   };
-  $('exportSkinBtn').onclick = () => exportZip(false);
-  // Older main builds predate bundled audio overrides; dev natively reads the original ZIP.
-  const legacyExport = button('为旧版 Atlas 导出兼容包', () => exportZip(true), 'dropdown-item');
-  $('fileMenu').append(legacyExport);
+  $('exportSkinBtn').onclick = () => exportZip();
   const capture = button('导出实机定帧任务', () => {
     if (!currentBeatmap?.atlasNotes || !currentChartZip?.file('manifest.json')) {
       status('请先导入完整的 Atlas 曲包 ZIP，再导出实机任务', true);
@@ -776,13 +802,12 @@
     }
     return true;
   }
-  function exportZip(compatible) {
+  function exportZip() {
     return run(async () => {
       const current = project;
-      const output = compatible ? AtlasArchive.compatibleProject(current) : current;
-      const name = current.manifest.packId + (compatible ? '-atlas.zip' : '.zip');
-      if (!await downloadBlob(await AtlasArchive.write(output), name)) return;
-      if (!compatible) saved = current;
+      const name = current.manifest.packId + '.zip';
+      if (!await downloadBlob(await AtlasArchive.write(current), name)) return;
+      saved = current;
       status('已导出 ' + name);
     });
   }
@@ -820,42 +845,6 @@
     }
   });
   window.skinEditorDesktop?.notifyCloseGuardReady();
-  async function starter() {
-    const files = new Map(),
-      slots = {};
-    const sheets = new Map();
-    for (const name of ['perfect', 'great', 'good']) {
-      const key = 'judgment.' + name;
-      const sprite = atlasBuiltinSprites[key];
-      if (!sheets.has(sprite.file)) {
-        const sheet = new Image();
-        await new Promise((resolve, reject) => {
-          sheet.onload = resolve;
-          sheet.onerror = () => reject(new Error('无法加载默认判定贴图'));
-          AtlasImages.attach(sheet, sprite.file.slice('builtin:'.length));
-        });
-        sheets.set(sprite.file, sheet);
-      }
-      const canvas = el('canvas');
-      const [x, y, width, height] = sprite.rect;
-      canvas.width = width;
-      canvas.height = height;
-      canvas.getContext('2d').drawImage(sheets.get(sprite.file), x, y, width, height, 0, 0, width, height);
-      const file = 'art/' + name + '.png';
-      files.set(file, await AtlasArchive.asset(file, await new Promise(resolve => canvas.toBlob(resolve))));
-      slots[key] = { file };
-    }
-    return {
-      manifest: {
-        schemaVersion: 1,
-        packId: 'local.atlas-default',
-        version: '1.0.0',
-        groups: [{ id: 'judgments', displayName: '默认判定', category: 'judgment', slots }],
-        extensions: { 'opensekai.metadata': { displayName: 'Atlas 默认资源包' } }
-      },
-      files
-    };
-  }
   async function loadChart(file) {
     AtlasNativePreview.close();
     return run(async () => {
@@ -867,7 +856,7 @@
   window.AtlasWorkspace = {
     startDefault() {
       return run(async () => {
-        if (!project) await installPack(await starter(), '默认资源包已就绪', true);
+        if (!project) await installPack(await AtlasDefaultPack.build(), '默认资源包已就绪', true);
       });
     },
     loadChart,

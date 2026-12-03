@@ -211,7 +211,7 @@ const AtlasSchema = (() => {
     }
   }
 
-  function extensions(root, files, allowOverrides) {
+  function extensions(root, files) {
     const ext = root.extensions || {};
     if ('opensekai.metadata' in ext) {
       const meta = ext['opensekai.metadata'];
@@ -227,7 +227,7 @@ const AtlasSchema = (() => {
       check(Object.hasOwn(atlasCategories, category), '未知预设类别 ' + category);
       fields(
         config,
-        'groups builtinSet extensions' + (allowOverrides && category === 'audio' ? ' overrides' : '')
+        'groups builtinSet extensions' + (category === 'audio' ? ' overrides' : '')
       );
       if ('overrides' in config) {
         check(object(config.overrides), '音效预设 overrides 需要对象');
@@ -260,7 +260,7 @@ const AtlasSchema = (() => {
     }
   }
 
-  function validate(root, files, { allowOverrides = false } = {}) {
+  function validate(root, files) {
     fields(root, 'schemaVersion packId version groups extensions');
     check(root.schemaVersion === 1, '仅支持 schemaVersion 1');
     check(
@@ -313,7 +313,7 @@ const AtlasSchema = (() => {
         throw new Error(group.id + ' · ' + error.message);
       }
     }
-    extensions(root, files, allowOverrides);
+    extensions(root, files);
   }
 
   return { validate, path, check, spriteFields };
