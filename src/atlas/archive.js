@@ -159,7 +159,56 @@ const AtlasArchive = (() => {
     });
   }
 
-  async function read(file) {
+  const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  // Slots outside the catalog, e.g. voice cues the game has since removed.
+  function unknownSlots(manifest) {
+    const found = [];
+    for (const group of Array.isArray(manifest?.groups) ? manifest.groups : []) {
+      const known = isObject(group) && atlasSlots.get(group.category);
+      if (!known || !isObject(group.slots)) continue;
+      for (const key of Object.keys(group.slots)) if (!known.includes(key)) found.push({ group, key });
+    }
+    const audio = manifest?.extensions?.['opensekai.preset']?.categories?.audio;
+    if (isObject(audio?.overrides))
+      for (const key of Object.keys(audio.overrides))
+        if (!atlasSlots.get('audio').includes(key)) found.push({ preset: audio, key });
+    return found;
+  }
+  function fileRefs(value, refs = new Set()) {
+    if (!value || typeof value !== 'object') return refs;
+    if (typeof value.file === 'string') refs.add(value.file);
+    for (const [key, child] of Object.entries(value)) if (key !== 'extensions') fileRefs(child, refs);
+    return refs;
+  }
+  // Removes the slots, groups left empty with their preset references, and files only they used.
+  function dropUnknown(manifest, files, found) {
+    const emptied = new Set(),
+      released = new Set();
+    for (const { group, preset, key } of found) {
+      if (preset) {
+        delete preset.overrides[key];
+        continue;
+      }
+      fileRefs(group.slots[key], released);
+      delete group.slots[key];
+      if (!Object.keys(group.slots).length && !group.layout) emptied.add(group);
+    }
+    if (emptied.size) {
+      const ids = new Set([...emptied].map(g => g.id));
+      manifest.groups = manifest.groups.filter(g => !emptied.has(g));
+      for (const config of Object.values(manifest.extensions?.['opensekai.preset']?.categories || {})) {
+        if (Array.isArray(config?.groups)) config.groups = config.groups.filter(id => !ids.has(id));
+        if (isObject(config?.overrides))
+          for (const [key, source] of Object.entries(config.overrides)) if (ids.has(source)) delete config.overrides[key];
+      }
+    }
+    const kept = fileRefs(manifest.groups);
+    kept.add(manifest.extensions?.['opensekai.metadata']?.icon);
+    for (const name of released) if (!kept.has(name)) files.delete(name);
+  }
+
+  // confirmUnknown(labels) decides whether unknown slots are dropped. Declining cancels the import (null).
+  async function read(file, confirmUnknown) {
     check(file.size <= 33 * MiB, '资源包 ZIP 超过 33 MiB');
     const bytes = await file.arrayBuffer();
     const view = new DataView(bytes);
@@ -193,9 +242,16 @@ const AtlasArchive = (() => {
         source = { manifest, blob };
       } else files.set(name, await asset(name, blob));
     }
-    AtlasSchema.validate(manifest, files, { allowOverrides: true });
-    const project = { manifest, files, source };
-    originals.set(project, file);
+    const unknown = unknownSlots(manifest);
+    if (unknown.length && confirmUnknown) {
+      const labels = unknown.map(({ group, preset, key }) => (preset ? '音效预设' : group.id) + ' · ' + key);
+      if (!(await confirmUnknown(labels))) return null;
+      dropUnknown(manifest, files, unknown);
+    }
+    AtlasSchema.validate(manifest, files);
+    // A trimmed manifest no longer matches the ZIP's bytes.
+    const project = { manifest, files, source: unknown.length ? undefined : source };
+    if (!unknown.length) originals.set(project, file);
     return project;
   }
 
@@ -209,67 +265,10 @@ const AtlasArchive = (() => {
     return json;
   }
 
-  function validate(project, allowOverrides = true) {
+  function validate(project) {
     const json = checkFiles(project.manifest, project.files, project.source);
-    AtlasSchema.validate(project.manifest, project.files, { allowOverrides });
+    AtlasSchema.validate(project.manifest, project.files);
     return json;
-  }
-
-  function presetAudio(manifest) {
-    return manifest.extensions?.['opensekai.preset']?.categories?.audio;
-  }
-
-  // Preserve all original groups. Only the preset's default combination is translated.
-  function compatibleProject(project) {
-    validate(project);
-    for (const group of project.manifest.groups.filter(g => g.category === 'notes')) {
-      const unsupported = Object.keys(group.slots).find(key => key.endsWith('_down') || key === 'notes.notes_flick_arrow_04_diagonal');
-      check(!unsupported, '旧版 Atlas 不支持槽位 ' + unsupported + '，请使用「导出资源包」保留贴图');
-    }
-    const manifest = structuredClone(project.manifest);
-    const audio = presetAudio(manifest);
-    if (audio?.overrides) {
-      const overrides = Object.entries(audio.overrides);
-      const ids = new Set(manifest.groups.map(g => g.id));
-      function addVariant(group) {
-        const base = group.id + '-preset';
-        let id = base,
-          n = 2;
-        while (ids.has(id)) id = base + '-' + n++;
-        ids.add(id);
-        group.displayName = (group.displayName || group.id) + ' · 预设';
-        group.id = id;
-        manifest.groups.push(group);
-        return id;
-      }
-      const sources = new Map(manifest.groups.map(g => [g.id, g]));
-      const order = [];
-      for (const id of audio.groups || []) {
-        const original = sources.get(id);
-        const suppressed = overrides.filter(
-          ([key, source]) => source === null && Object.hasOwn(original.slots, key)
-        );
-        if (!suppressed.length) {
-          order.push(id);
-          continue;
-        }
-        const copy = structuredClone(original);
-        for (const [key] of suppressed) delete copy.slots[key];
-        if (Object.keys(copy.slots).length) order.push(addVariant(copy));
-      }
-      const pinned = overrides.filter(([, source]) => source !== null);
-      if (pinned.length) {
-        const slots = Object.fromEntries(
-          pinned.map(([key, source]) => [key, sources.get(source).slots[key]])
-        );
-        order.unshift(addVariant({ category: 'audio', id: 'audio', slots }));
-      }
-      audio.groups = order;
-      delete audio.overrides;
-    }
-    const next = { ...project, manifest };
-    validate(next, false);
-    return next;
   }
 
   async function write(project) {
@@ -284,5 +283,5 @@ const AtlasArchive = (() => {
     return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: 'application/zip' });
   }
 
-  return { read, write, validate, compatibleProject, presetAudio, checkFiles, asset, parseJson, pretty };
+  return { read, write, validate, checkFiles, asset, parseJson, pretty };
 })();

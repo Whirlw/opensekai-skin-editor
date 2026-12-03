@@ -161,6 +161,20 @@ html[data-editor='atlas'] #skinEditorDialog {
   margin: 0 0 12px;
   font-size: 1rem;
 }
+#dialog .dialog-note {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+#dialog .dialog-list {
+  max-height: 32vh;
+  overflow: auto;
+  margin: 0 0 12px;
+  padding: 8px 8px 8px 26px;
+  background: #201d27;
+  border-radius: 6px;
+  font: 12px/1.6 monospace;
+}
 #dialog fieldset {
   display: flex;
   gap: 7px;

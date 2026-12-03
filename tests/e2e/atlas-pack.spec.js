@@ -74,9 +74,9 @@ test('新建资源组和槽位，跨面板撤销删除、重做，并保留扩�
   await panel(page, 'slot');
   await page.click('#groupSettings');
   await page.getByRole('button', { name: '移除资源组' }).click();
-  await expect(page.locator('#groups option')).toHaveCount(1);
+  await expect(page.locator('#groups option')).toHaveCount(9);
   await page.click('#canvasUndoBtn');
-  await expect(page.locator('#groups option')).toHaveCount(2);
+  await expect(page.locator('#groups option')).toHaveCount(10);
   await expect(page.locator('#properties')).toContainText('lane.base');
   await page.click('#canvasRedoBtn');
   await panel(page, 'pack');
@@ -111,7 +111,7 @@ test('错误包拒绝导入并保留当前项目', async ({ page }) => {
   }
 });
 
-test('音效预设支持保留原始清单或导出可回退到内置音效的 Atlas 包', async ({ page }) => {
+test('音效预设导出时逐字节保留原始清单', async ({ page }) => {
   const zip = await JSZip.loadAsync(await fs.readFile(fixture));
   const m = JSON.parse(await zip.file('pack.json').async('text'));
   m.extensions = {
@@ -131,37 +131,66 @@ test('音效预设支持保留原始清单或导出可回退到内置音效的 A
     buffer: await zip.generateAsync({ type: 'nodebuffer' })
   });
   await expect(page.locator('#status')).toContainText('已导入 preset.zip');
-  for (const mode of ['atlas', 'original']) {
-    const pending = page.waitForEvent('download');
-    if (mode === 'original') await page.click('#exportSkinBtn');
-    else {
-      await page.click('#fileMenuBtn');
-      await page.getByText('为旧版 Atlas 导出兼容包', { exact: true }).click();
+  const pending = page.waitForEvent('download');
+  await page.click('#exportSkinBtn');
+  const out = await JSZip.loadAsync(await fs.readFile(await (await pending).path()));
+  expect(await out.file('pack.json').async('nodebuffer')).toEqual(Buffer.from(source));
+});
+
+test('未知槽位导入前确认：取消保留现状，确认后丢弃槽位、空资源组、预设引用和专用素材', async ({ page }) => {
+  const zip = await JSZip.loadAsync(await fs.readFile(fixture));
+  const m = JSON.parse(await zip.file('pack.json').async('text'));
+  m.groups[0].slots['audio.startVoice'] = { file: 'sound/click.wav' };
+  m.groups.push({ id: 'voices', category: 'audio', slots: { 'audio.clearVoice': { file: 'sound/voice.wav' } } });
+  m.extensions = {
+    'opensekai.preset': {
+      name: '语音',
+      categories: { audio: { groups: ['voices', 'clicks'], overrides: { 'audio.finishVoice': null } } }
     }
-    const out = await JSZip.loadAsync(await fs.readFile(await (await pending).path()));
-    const text = await out.file('pack.json').async('nodebuffer');
-    if (mode === 'original') expect(text).toEqual(Buffer.from(source));
-    else {
-      const result = JSON.parse(text.toString());
-      expect(result.extensions['opensekai.preset'].categories.audio).toEqual({
-        groups: ['clicks-preset', 'holds']
-      });
-      expect(result.groups.slice(0, 2)).toEqual(m.groups);
-      expect(result.groups[2].slots).toEqual({ 'audio.perfect': { file: 'sound/click.wav' } });
-    }
-  }
+  };
+  zip.file('pack.json', JSON.stringify(m));
+  zip.file('sound/voice.wav', await zip.file('sound/click.wav').async('nodebuffer'));
+  const pack = { name: 'voices.zip', mimeType: 'application/zip', buffer: await zip.generateAsync({ type: 'nodebuffer' }) };
+  await page.goto('/');
+  await page.setInputFiles('#zipInput', pack);
+  const dialog = page.locator('#dialog');
+  await expect(dialog).toContainText('发现未知槽位');
+  await expect(dialog.locator('li')).toHaveText([
+    'clicks · audio.startVoice',
+    'voices · audio.clearVoice',
+    '音效预设 · audio.finishVoice'
+  ]);
+  await page.click('#cancel');
+  await expect(page.locator('#status')).toContainText('已取消导入 voices.zip');
+  await expect(page.locator('#startupActions')).toBeVisible();
+  await page.setInputFiles('#zipInput', pack);
+  await page.getByRole('button', { name: '丢弃并导入', exact: true }).click();
+  await expect(page.locator('#status')).toContainText('已导入 voices.zip，已丢弃 3 个未知槽位');
+  await settings(page);
+  await expect(page.locator('#groups option')).toHaveCount(2);
+  await expect(page.locator('#fileCount')).toHaveText('2');
+  const pending = page.waitForEvent('download');
+  await page.click('#exportSkinBtn');
+  const out = await JSZip.loadAsync(await fs.readFile(await (await pending).path()));
+  expect(Object.keys(out.files).sort()).toEqual(['pack.json', 'sound/click.wav', 'sound/hold.wav']);
+  const result = JSON.parse(await out.file('pack.json').async('text'));
+  expect(result.groups.map(g => g.id)).toEqual(['clicks', 'holds']);
+  expect(Object.keys(result.groups[0].slots)).toEqual(['audio.tap', 'audio.perfect']);
+  expect(result.extensions['opensekai.preset'].categories.audio).toEqual({ groups: ['clicks'], overrides: {} });
 });
 
 test('切片表单与素材导入可撤销，序列可逐帧预览', async ({ page }) => {
   await page.goto('/');
   await page.click('#startupUseDefaultSkinBtn');
   await settings(page);
+  await page.locator('#groups').selectOption('default-judgment');
+  await page.locator('#slotChoice').selectOption('judgment.fast');
   await page.locator('#assetDetail summary').click();
   await page.getByRole('button', { name: '调整切片与布局' }).click();
   const crop = page.getByRole('group', { name: '图片切片（像素）' });
-  await crop.getByLabel('宽').fill('300');
+  await crop.getByLabel('宽').fill('100');
   await apply(page);
-  await expect(page.locator('#visual canvas')).toHaveJSProperty('width', 300);
+  await expect(page.locator('#visual canvas')).toHaveJSProperty('width', 100);
   await page.click('#canvasUndoBtn');
   await expect(page.locator('#visual img')).toBeVisible();
   const oldURL = await page.locator('#visual img').getAttribute('src');
@@ -174,9 +203,9 @@ test('切片表单与素材导入可撤销，序列可逐帧预览', async ({ pa
   await page.setInputFiles('#assetInput', { name: 'new.png', mimeType: 'image/png', buffer: original });
   await expect(page.locator('#previewPath')).toHaveText('art/new.png');
   await page.click('#canvasUndoBtn');
-  await expect(page.locator('#fileCount')).toHaveText('3');
+  await expect(page.locator('#fileCount')).toHaveText('40');
   await page.click('#canvasRedoBtn');
-  await expect(page.locator('#fileCount')).toHaveText('4');
+  await expect(page.locator('#fileCount')).toHaveText('41');
   await panel(page, 'pack');
   await page.click('#manifest');
   const m = JSON.parse(await page.locator('#dialog textarea').inputValue());
@@ -190,8 +219,8 @@ test('切片表单与素材导入可撤销，序列可逐帧预览', async ({ pa
           {
             file: 'art/new.png',
             frames: [
-              { rect: [0, 0, 80, 80], durationMs: 80 },
-              { rect: [80, 0, 96, 80], durationMs: 80 }
+              { rect: [0, 0, 80, 50], durationMs: 80 },
+              { rect: [80, 0, 84, 50], durationMs: 80 }
             ]
           }
         ]
@@ -204,7 +233,7 @@ test('切片表单与素材导入可撤销，序列可逐帧预览', async ({ pa
   await page.locator('#groups').selectOption('fx');
   await expect(page.locator('#visual canvas')).toHaveJSProperty('width', 80);
   await page.locator('#visual button').click();
-  await expect(page.locator('#visual canvas')).toHaveJSProperty('width', 96);
+  await expect(page.locator('#visual canvas')).toHaveJSProperty('width', 84);
 });
 
 test('舞台按 LaneRoot 的局部坐标绘制，拖动与贴图编辑各占一个撤销步骤', async ({ page }) => {
@@ -735,7 +764,9 @@ test('隐藏长按段延续光束，图集 UV、宽滑键和重播随机遵循�
     name: 'bursts.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ NoteList: notes }))
   });
   await expect(page.locator('#status')).toContainText('bursts.json');
-  await page.waitForFunction(() => AtlasScene.image('builtin:tex_note_common_all_v2.png')?.naturalWidth);
+  // The default pack binds the effect texture as a pack file.
+  await page.waitForFunction(() => ['builtin:', 'art/'].every(
+    prefix => AtlasScene.image(prefix + 'tex_note_common_all_v2.png')?.naturalWidth));
   const measured = await page.evaluate(() => {
     const c = document.createElement('canvas'), ctx = c.getContext('2d');
     const emit = AtlasHitParticles.emit, draw = AtlasEffectSurface.draw;
@@ -1116,7 +1147,7 @@ test('AUTO 保留原图比例，FC 光晕使用预制体染色与加法混合', 
   await page.click('#startupUseDefaultSkinBtn');
   await page.locator('#atlasAutoJudgment').selectOption('auto');
   await page.waitForFunction(() => ['sprites-1.png', 'result-1.png'].every(
-    name => AtlasScene.image('builtin:' + name)?.naturalWidth));
+    name => AtlasScene.image('art/' + name)?.naturalWidth));
   const actual = await page.evaluate(() => {
     const stage = document.createElement('canvas');
     stage.width = 640;
@@ -1303,17 +1334,17 @@ test('歌曲和结算分别归零，结算单次淡出并保持黑屏', async ({
   expect(await page.evaluate(() => audio.paused && isPlaying)).toBe(true);
 });
 
-test('五种结算按资源槽播放，反复绘制同一帧只触发一次', async ({ page }) => {
+test('通关结算按资源槽播放音效，失败结算无音效，反复绘制同一帧只触发一次', async ({ page }) => {
   const zip = await JSZip.loadAsync(await fs.readFile(fixture));
   const file = Object.keys(zip.files).find(name => name.endsWith('.wav'));
-  const voices = ['clearVoice', 'fullComboVoice', 'allPerfectVoice', 'finishVoice'];
-  const slots = Object.fromEntries(voices.map(voice => ['audio.' + voice, { file }]));
-  zip.file('pack.json', JSON.stringify({ schemaVersion: 1, packId: 'test.voices', version: '1',
-    groups: [{ id: 'voice', category: 'audio', slots }] }));
+  const cues = ['clear', 'fullCombo', 'allPerfect'];
+  const slots = Object.fromEntries(cues.map(cue => ['audio.' + cue, { file }]));
+  zip.file('pack.json', JSON.stringify({ schemaVersion: 1, packId: 'test.results', version: '1',
+    groups: [{ id: 'results', category: 'audio', slots }] }));
   await page.goto('/');
-  await page.setInputFiles('#zipInput', { name: 'voices.zip', mimeType: 'application/zip',
+  await page.setInputFiles('#zipInput', { name: 'results.zip', mimeType: 'application/zip',
     buffer: await zip.generateAsync({ type: 'nodebuffer' }) });
-  await expect(page.locator('#packTitle')).toHaveText('test.voices');
+  await expect(page.locator('#packTitle')).toHaveText('test.results');
   const played = await page.evaluate(() => {
     const cues = [], play = AtlasLiveAudio.one;
     AtlasLiveAudio.one = key => cues.push(key);
@@ -1332,8 +1363,7 @@ test('五种结算按资源槽播放，反复绘制同一帧只触发一次', as
     }
     return cues;
   });
-  expect(played).toEqual(['audio.clear', 'audio.clearVoice', 'audio.fullCombo', 'audio.fullComboVoice',
-    'audio.allPerfect', 'audio.allPerfectVoice', 'audio.finishVoice', 'audio.finishVoice']);
+  expect(played).toEqual(['audio.clear', 'audio.fullCombo', 'audio.allPerfect']);
 });
 
 test('两套点击模板的判定框宽度与轨道对齐，资源包缩放围绕命中点生效', async ({ page }) => {
@@ -1777,7 +1807,8 @@ test('滑键按预制体宽度选图，箭头贴图和移动方向分别变换',
     name: 'arrows.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ NoteList: samples }))
   });
   await expect(page.locator('#status')).toContainText('arrows.json');
-  await page.waitForFunction(() => ['builtin:sprites-0.png', 'builtin:sprites-1.png']
+  // The default pack draws its own copy of each sheet; unbound slots keep the built-in one.
+  await page.waitForFunction(() => ['builtin:sprites-0.png', 'builtin:sprites-1.png', 'art/sprites-0.png', 'art/sprites-1.png']
     .every(file => AtlasScene.image(file)?.naturalWidth));
   const rows = await page.evaluate(() => {
     const c = document.createElement('canvas');
@@ -1788,7 +1819,7 @@ test('滑键按预制体宽度选图，箭头贴图和移动方向分别变换',
     let call;
     g.drawImage = function (img, x, y, w, h, dx, dy, dw, dh) {
       const ref = arrows.find(([, s]) => s.rect[0] === x && s.rect[1] === y && s.rect[2] === w &&
-        s.rect[3] === h && AtlasScene.image(s.file) === img);
+        s.rect[3] === h && [s.file, s.file.replace('builtin:', 'art/')].some(file => AtlasScene.image(file) === img));
       if (!ref) return;
       const m = this.getTransform();
       const pivot = m.transformPoint({ x: dx + dw / 2, y: dy + dh });
@@ -1878,9 +1909,6 @@ test('下滑专图覆盖同宽斜箭头，撤销后恢复翻转，导出再导�
   await checkPreview(false);
   await page.click('#canvasRedoBtn');
   await checkPreview(true);
-  await page.click('#fileMenuBtn');
-  await page.getByText('为旧版 Atlas 导出兼容包', { exact: true }).click();
-  await expect(page.locator('#status')).toContainText('旧版 Atlas 不支持槽位');
   const pending = page.waitForEvent('download');
   await page.click('#exportSkinBtn');
   const file = await (await pending).path();

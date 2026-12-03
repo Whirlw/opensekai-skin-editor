@@ -1255,11 +1255,9 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
   }
   const resultTrees = new Map();
   const resultDelay = 1000, backdropFade = 200;
+  // Failed results have no cue.
   function resultSound(event) {
-    const cleared = ['clear', 'fullCombo', 'allPerfect'].includes(event);
-    if (cleared) sound('audio.' + event);
-    const voice = 'audio.' + (cleared ? event : 'finish') + 'Voice';
-    if (slots.has(voice)) sound(voice);
+    if (['clear', 'fullCombo', 'allPerfect'].includes(event)) sound('audio.' + event);
   }
   // BaseLiveController waits 4s after Result; SoloLiveController then fades for 2s.
   const resultHold = 4000, finishFade = 2000;

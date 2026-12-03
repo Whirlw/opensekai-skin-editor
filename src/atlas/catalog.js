@@ -21,8 +21,7 @@ const atlasSlots = new Map(
   Object.entries({
     audio: `
     tap perfect great good critical long longCritical connect connectCritical flick flickCritical
-    trace traceCritical countdown clear fullCombo allPerfect startVoice finishVoice clearVoice
-    fullComboVoice allPerfectVoice`,
+    trace traceCritical countdown clear fullCombo allPerfect`,
     notes: `
     line.long line.guide line.simultaneous notes_long_among notes_long_among_crtcl
     notes_friction_among_flick notes_friction_among_crtcl notes_friction_among_long notes_damage

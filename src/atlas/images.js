@@ -46,7 +46,8 @@ const AtlasImages = (() => {
     };
     image.src = 'assets/atlas/' + name;
   }
-  async function audioBytes(path) {
+  // Original bytes of a built-in PNG or WAV, e.g. sprites-1.png or audio/se_live_tap.wav.
+  async function bytes(path) {
     if (!local) {
       try {
         const response = await fetch('assets/atlas/' + path);
@@ -54,9 +55,10 @@ const AtlasImages = (() => {
       } catch { /* The portable bundle also covers cross-origin redirects. */ }
     }
     await loadBundle();
-    const data = globalThis.atlasOfflineAudio?.[path];
-    if (!data) throw new Error('找不到内置音效：' + path);
+    const audio = /\.wav$/i.test(path);
+    const data = (audio ? globalThis.atlasOfflineAudio : globalThis.atlasOfflineImages)?.[path];
+    if (!data) throw new Error((audio ? '找不到内置音效：' : '找不到内置贴图：') + path);
     return Uint8Array.from(atob(data), c => c.charCodeAt(0)).buffer;
   }
-  return { audioBytes, ready: () => (local ? loadBundle() : Promise.resolve()), attach };
+  return { audioBytes: bytes, bytes, ready: () => (local ? loadBundle() : Promise.resolve()), attach };
 })();
