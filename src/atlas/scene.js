@@ -396,11 +396,8 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     map.set(key, entry);
     return entry;
   }
-  // Background2DView's jacket camera keeps its vertical field of view: on a screen narrower than 16:9 the background
-  // keeps its height and loses its sides, while the stage's own view grows taller than 1080 reference units.
-  function backgroundView(vw, vh) {
-    return vh > H ? [(vw * H) / vh, H] : [vw, vh];
-  }
+  // The background is framed in the stage's own view: narrower than 16:9 both keep the 16:9 width and grow taller
+  // than 1080 reference units (SekaiCameraAspect.CalculateVerticalFov), so the cover keeps its place against the lanes.
   function backdrop(c, width, height) {
     const vw = view.right - view.left,
       vh = view.bottom - view.top;
@@ -425,7 +422,7 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
         ? background.layers
         : atlasJacketScene;
       pendingBackground.clear();
-      AtlasSpriteRaster.renderBackground(b, bw, bh, ...backgroundView(vw, vh), layers, layer => {
+      AtlasSpriteRaster.renderBackground(b, bw, bh, vw, vh, layers, layer => {
         if (layer.type === 'jacket') return jacketReady && canvasBgImage;
         const img = image(layer.file);
         if (!img && layer.file) pendingBackground.add(project.files.get(layer.file)?.blob ?? layer.file);
@@ -444,7 +441,7 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     // The prefab sandwiches the two jacket faces between the window and its glass.
     const selected = planes.filter((l, i) =>
       (custom ? l.type === 'jacket' : i > 0 && i < planes.length - 1) === jacket);
-    AtlasSpriteRaster.renderBackground(c, width, height, ...backgroundView(vw, vh), selected,
+    AtlasSpriteRaster.renderBackground(c, width, height, vw, vh, selected,
       l => l.type === 'jacket' ? offline.jacket : image(l.file), jacket);
     if (offline.bgDim) {
       c.globalCompositeOperation = 'source-atop';
