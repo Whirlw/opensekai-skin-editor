@@ -892,6 +892,13 @@
       }
     };
   }
+  // The web chooses between lossy and lossless built-in downloads; file:// always has the originals.
+  {
+    const box = $('startupLosslessAssets');
+    $('startupLosslessOption').hidden = !AtlasImages.canChoose;
+    box.checked = AtlasImages.lossless();
+    box.onchange = () => AtlasImages.setLossless(box.checked);
+  }
   window.AtlasWorkspace = {
     startDefault() {
       return run(async () => {

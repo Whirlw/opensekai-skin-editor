@@ -1148,6 +1148,47 @@
             background: rgba(255, 255, 255, 0.08);
         }
 
+        .startup-option {
+            margin-top: 10px;
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            padding: 10px 20px;
+            border-radius: 8px;
+            background: rgba(255, 255, 255, 0.04);
+            color: var(--text-main);
+            cursor: pointer;
+        }
+
+        .startup-option[hidden] {
+            display: none;
+        }
+
+        .startup-option input {
+            width: 16px;
+            height: 16px;
+            flex: 0 0 16px;
+            margin: 0 15px;
+            accent-color: #a9d7ff;
+            cursor: pointer;
+        }
+
+        .startup-option-copy {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+
+        .startup-option-title {
+            font-size: 0.86rem;
+            font-weight: 600;
+        }
+
+        .startup-option-desc {
+            font-size: 0.74rem;
+            color: var(--text-secondary);
+        }
+
         .startup-action-icon {
             width: 46px;
             height: 46px;

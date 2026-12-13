@@ -586,6 +586,44 @@ test('半透明音符和按住的长条在不同分辨率逐行保持原透明�
   for (const error of maxErrors) expect(error).toBeLessThanOrEqual(3);
 });
 
+test('取消勾选无损素材后默认包改下 AVIF 和 Opus，尺寸与时长不变，选择会记住', async ({ page }) => {
+  await page.goto('/');
+  // A local server defaults to the lossless originals; the web defaults to the lossy copies.
+  const box = page.locator('#startupLosslessAssets');
+  await expect(box).toBeVisible();
+  await expect(box).toBeChecked();
+  await box.uncheck();
+  await page.reload();
+  await expect(box).not.toBeChecked();
+  const urls = [];
+  page.on('request', r => {
+    if (r.url().includes('/assets/atlas')) urls.push(r.url().split('/assets/')[1]);
+  });
+  await page.click('#startupUseDefaultSkinBtn');
+  await expect(page.locator('#packTitle')).toHaveText('Atlas 默认资源包');
+  expect(urls.filter(u => u.endsWith('.avif')).length).toBeGreaterThan(10);
+  expect(urls.filter(u => u.endsWith('.opus'))).toHaveLength(16);
+  // Only the demo chart's cover is drawn straight from the originals.
+  expect(urls.filter(u => !u.startsWith('atlas-lossy/'))).toEqual(['atlas/background/demo-jacket.png']);
+  const mismatched = await page.evaluate(async () => {
+    const pack = await AtlasDefaultPack.build(),
+      bad = [];
+    for (const [path, asset] of pack.files) {
+      if (path.startsWith('art/notes.line.')) continue;
+      if (path.endsWith('.wav')) {
+        const rice = await (await fetch('assets/atlas/' + path.replace(/\.wav$/, '.rice'))).arrayBuffer();
+        const original = await AtlasArchive.asset(path, new Blob([AtlasAudioCodec.decode(rice)]));
+        if (original.frames !== asset.frames || original.channels !== asset.channels) bad.push(path);
+      } else {
+        const image = await createImageBitmap(await (await fetch('assets/atlas/' + path.replace(/^art\//, ''))).blob());
+        if (image.width !== asset.width || image.height !== asset.height) bad.push(path);
+      }
+    }
+    return bad;
+  });
+  expect(mismatched).toEqual([]);
+});
+
 test('启动卡片可选谱、导入包；取消或导入失败时可继续选择', async ({ page }) => {
   await page.goto('/');
   const start = page.locator('#startupActions');
