@@ -867,10 +867,41 @@
       status('已载入' + (file?.name || '内置演示谱面'));
     });
   }
+  // The canvas loading card, shown only when the work outlasts a short delay so fast loads do not flash.
+  function loadingCard(title) {
+    const overlay = $('loadingOverlay');
+    let shown = 0;
+    $('loadingTitle').textContent = title;
+    $('loadingPercent').textContent = '0%';
+    $('progressBarFill').style.width = '0%';
+    $('loadingFileText').textContent = '';
+    const timer = setTimeout(() => overlay.classList.add('active'), 200);
+    const mb = bytes => (bytes / 1048576).toFixed(1);
+    return {
+      progress(loaded, total) {
+        if (!total) return;
+        // Totals grow as responses arrive, so the bar never moves backwards.
+        shown = Math.max(shown, Math.min(1, loaded / total));
+        $('loadingPercent').textContent = Math.round(shown * 100) + '%';
+        $('progressBarFill').style.width = shown * 100 + '%';
+        $('loadingFileText').textContent = mb(loaded) + ' / ' + mb(total) + ' MB';
+      },
+      close() {
+        clearTimeout(timer);
+        overlay.classList.remove('active');
+      }
+    };
+  }
   window.AtlasWorkspace = {
     startDefault() {
       return run(async () => {
-        if (!project) await installPack(await AtlasDefaultPack.build(), '默认资源包已就绪', true);
+        if (project) return;
+        const card = loadingCard('正在下载默认资源包');
+        try {
+          await installPack(await AtlasDefaultPack.build(card.progress), '默认资源包已就绪', true);
+        } finally {
+          card.close();
+        }
       });
     },
     loadChart,

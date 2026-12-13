@@ -118,6 +118,7 @@ window.ATLAS_I18N_EN = {
     导出皮肤: 'Export skin',
     导入资源包: 'Import resource pack',
     从默认资源包开始: 'Start with default pack',
+    正在下载默认资源包: 'Downloading the default pack',
     导出资源包: 'Export resource pack',
     保存到资源包: 'Save to resource pack',
     素材与贴图: 'Assets and textures',

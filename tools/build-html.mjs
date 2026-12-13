@@ -1,6 +1,7 @@
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { decodes, encode } from './atlas-audio-codec.mjs';
 
 const toolsDir = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(toolsDir, '..');
@@ -99,8 +100,18 @@ function collectImages(dir) {
       const key = path.relative(imageRoot, source).split(path.sep).join('/');
       offlineImages[key] = readFileSync(source).toString('base64');
     } else if (name.endsWith('.wav')) {
+      // Built-in WAVs travel as lossless .rice files (src/atlas/audio-codec.js). Encoding is slow,
+      // so a .rice file that still decodes to its WAV is kept.
       const key = path.relative(imageRoot, source).split(path.sep).join('/');
-      offlineAudio[key] = readFileSync(source).toString('base64');
+      const wav = readFileSync(source),
+        ricePath = source.replace(/\.wav$/, '.rice');
+      let rice = existsSync(ricePath) ? readFileSync(ricePath) : null;
+      if (!rice || !decodes(rice, wav)) {
+        if (checkOnly) throw new Error('Compressed audio is stale: ' + key + '. Run npm run build:html.');
+        rice = encode(wav);
+        writeFileSync(ricePath, rice);
+      }
+      offlineAudio[key] = rice.toString('base64');
     } else if (entry.isDirectory()) {
       collectImages(source);
     }

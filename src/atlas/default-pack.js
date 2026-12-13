@@ -8,16 +8,27 @@ const AtlasDefaultPack = (() => {
   const alignedBeam = /(?:long|flick)(?:\.hold)?\.aura$/;
   const groupId = category => 'default-' + category.toLowerCase();
 
-  async function build() {
+  // onProgress(loaded, total) follows the downloads in bytes; total grows as responses arrive.
+  async function build(onProgress) {
     const files = new Map(),
-      sources = new Map();
+      sources = new Map(),
+      sizes = new Map();
+    function report(name, loaded, total) {
+      sizes.set(name, [loaded, total]);
+      let sum = 0,
+        all = 0;
+      for (const [l, t] of sizes.values()) (sum += l), (all += t);
+      onProgress?.(sum, all);
+    }
     // Loads each built-in source once. Only referenced copies enter the pack.
     function load(source) {
       const name = source.replace(/^builtin:/, '');
       if (!sources.has(name))
         sources.set(
           name,
-          AtlasImages.bytes(name).then(bytes => AtlasArchive.asset(name, new Blob([bytes])))
+          AtlasImages.bytes(name, (loaded, total) => report(name, loaded, total)).then(bytes =>
+            AtlasArchive.asset(name, new Blob([bytes]))
+          )
         );
       return sources.get(name);
     }
@@ -69,29 +80,33 @@ const AtlasDefaultPack = (() => {
       return slot;
     }
 
-    const groups = [];
-    const add = (category, body) =>
-      groups.push({ id: groupId(category), displayName: '默认' + atlasCategories[category], category, ...body });
-    for (const category of Object.keys(atlasCategories)) {
+    // Slots resolve in parallel, so every download starts at once; keys keep their catalog order.
+    const slotsOf = async (keys, make) =>
+      Object.fromEntries(
+        (await Promise.all(keys.map(async key => [key, await make(key)]))).filter(([, slot]) => slot)
+      );
+    const body = async category => {
       const keys = atlasSlots.get(category) || [];
-      const slots = {};
-      if (category === 'audio') {
-        for (const key of keys) {
-          const name = key.slice('audio.'.length);
-          if (!builtinAudio.split(' ').includes(name)) continue;
-          const file = 'audio/se_live_' + name.replace(/[A-Z]/g, c => '_' + c.toLowerCase()) + '.wav';
-          slots[key] = { file: (await copy(file, file)).path };
-        }
-        add(category, { slots });
-      } else if (category === 'hitFx') {
+      if (category === 'audio')
+        return {
+          slots: await slotsOf(keys, async key => {
+            const name = key.slice('audio.'.length);
+            if (!builtinAudio.split(' ').includes(name)) return null;
+            const file = 'audio/se_live_' + name.replace(/[A-Z]/g, c => '_' + c.toLowerCase()) + '.wav';
+            return { file: (await copy(file, file)).path };
+          })
+        };
+      if (category === 'hitFx')
         // The player's particle templates sample these two textures.
-        for (const key of keys) {
-          if (key.endsWith('.trail')) slots[key] = { file: (await art('builtin:tex_note_tail_01_v2.png')).path };
-          else if (!alignedBeam.test(key))
-            slots[key] = { file: (await art('builtin:tex_note_common_all_v2.png')).path };
-        }
-        add(category, { templateSet: 1, slots });
-      } else if (category === 'background') {
+        return {
+          templateSet: 1,
+          slots: await slotsOf(keys, async key => {
+            if (key.endsWith('.trail')) return { file: (await art('builtin:tex_note_tail_01_v2.png')).path };
+            if (alignedBeam.test(key)) return null;
+            return { file: (await art('builtin:tex_note_common_all_v2.png')).path };
+          })
+        };
+      if (category === 'background') {
         const layer = async (value, mask = false) => {
           const { type, file, rect, mask: masks, ...rest } = value;
           const out = mask ? {} : { type };
@@ -105,23 +120,26 @@ const AtlasDefaultPack = (() => {
           if (masks) out.mask = await Promise.all(masks.map(m => layer(m, true)));
           return out;
         };
-        add(category, { layers: await Promise.all(atlasJacketScene.map(l => layer(l))) });
-      } else {
-        // The preview's default note set is MaterialBuiltinSelection's set 1.
-        for (const key of keys) {
-          const ref = atlasBuiltinSprites[key] || atlasBuiltinSprites['v1:' + key];
-          if (ref?.file) slots[key] = await sprite(category, key, ref);
-          else if (key.startsWith('lane.stage.')) {
-            // The Next SEKAI stage pieces sit in set 1's skin atlas. The judge-line end border is pack-only.
-            const stage = AtlasNextSekaiLayout.stageSlots.find(s => s.key === key);
-            if (stage.region === AtlasNextSekaiLayout.piece.JudgeEdge) continue;
-            const { x, y, width, height } = AtlasNextSekaiLayout.region(stage.region);
-            slots[key] = { file: (await art('builtin:next_sekai-1.png')).path, rect: [x, y, width, height] };
-          }
-        }
-        if (Object.keys(slots).length) add(category, { slots });
+        return { layers: await Promise.all(atlasJacketScene.map(l => layer(l))) };
       }
-    }
+      // The preview's default note set is MaterialBuiltinSelection's set 1.
+      const slots = await slotsOf(keys, async key => {
+        const ref = atlasBuiltinSprites[key] || atlasBuiltinSprites['v1:' + key];
+        if (ref?.file) return sprite(category, key, ref);
+        if (!key.startsWith('lane.stage.')) return null;
+        // The Next SEKAI stage pieces sit in set 1's skin atlas. The judge-line end border is pack-only.
+        const stage = AtlasNextSekaiLayout.stageSlots.find(s => s.key === key);
+        if (stage.region === AtlasNextSekaiLayout.piece.JudgeEdge) return null;
+        const { x, y, width, height } = AtlasNextSekaiLayout.region(stage.region);
+        return { file: (await art('builtin:next_sekai-1.png')).path, rect: [x, y, width, height] };
+      });
+      return Object.keys(slots).length ? { slots } : null;
+    };
+    const categories = Object.keys(atlasCategories),
+      bodies = await Promise.all(categories.map(body));
+    const groups = categories.flatMap((category, i) =>
+      bodies[i] ? [{ id: groupId(category), displayName: '默认' + atlasCategories[category], category, ...bodies[i] }] : []
+    );
     const pack = {
       manifest: {
         schemaVersion: 1,

@@ -26,8 +26,10 @@ test('伴奏与连续判定在混音器中对齐，暂停撤销预排，拖入�
     { id: 11, ticks: 1728, category: 5, laneStart: 0, laneEnd: 1, nextConnectionId: -1 }
   ] }));
   zip.file('music.wav', pulseWav(2, ticks.map(t => t / 960)));
-  await page.route('**/se_live_perfect.wav', route => route.fulfill({
-    contentType: 'audio/wav', body: pulseWav(0.05, [0])
+  // Built-in sound effects travel as lossless .rice files.
+  const { encode } = await import('../../tools/atlas-audio-codec.mjs');
+  await page.route('**/se_live_perfect.rice', route => route.fulfill({
+    contentType: 'application/octet-stream', body: encode(pulseWav(0.05, [0]))
   }));
   await page.goto('/');
   await page.click('#startupUseDefaultSkinBtn');

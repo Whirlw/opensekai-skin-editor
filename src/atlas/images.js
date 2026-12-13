@@ -46,19 +46,44 @@ const AtlasImages = (() => {
     };
     image.src = 'assets/atlas/' + name;
   }
+  // Reads a response body, reporting (loaded, total) bytes; total is 0 when the server omits it.
+  async function download(response, progress) {
+    const total = Number(response.headers.get('content-length')) || 0;
+    if (!progress || !response.body) return response.arrayBuffer();
+    const reader = response.body.getReader(),
+      chunks = [];
+    let loaded = 0;
+    progress(0, total);
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      loaded += value.length;
+      progress(loaded, Math.max(total, loaded));
+    }
+    const out = new Uint8Array(loaded);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return out.buffer;
+  }
   // Original bytes of a built-in PNG or WAV, e.g. sprites-1.png or audio/se_live_tap.wav.
-  async function bytes(path) {
+  // WAVs are stored as lossless .rice files and decoded back to the original WAV here.
+  async function bytes(path, progress) {
+    const audio = /\.wav$/i.test(path);
+    const original = data => (audio ? AtlasAudioCodec.decode(data) : data);
     if (!local) {
       try {
-        const response = await fetch('assets/atlas/' + path);
-        if (response.ok) return await response.arrayBuffer();
+        const response = await fetch('assets/atlas/' + (audio ? path.replace(/\.wav$/i, '.rice') : path));
+        if (response.ok) return original(await download(response, progress));
       } catch { /* The portable bundle also covers cross-origin redirects. */ }
     }
     await loadBundle();
-    const audio = /\.wav$/i.test(path);
     const data = (audio ? globalThis.atlasOfflineAudio : globalThis.atlasOfflineImages)?.[path];
     if (!data) throw new Error((audio ? '找不到内置音效：' : '找不到内置贴图：') + path);
-    return Uint8Array.from(atob(data), c => c.charCodeAt(0)).buffer;
+    return original(Uint8Array.from(atob(data), c => c.charCodeAt(0)).buffer);
   }
   return { audioBytes: bytes, bytes, ready: () => (local ? loadBundle() : Promise.resolve()), attach };
 })();
