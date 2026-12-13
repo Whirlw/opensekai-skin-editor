@@ -1,4 +1,5 @@
-// Slot identifiers from opensekai-atlas Material*Slots at e6a02b8 (schema v1).
+// Slot identifiers from opensekai-atlas Material*Slots at e3bbce24 (schema v1).
+// lane.stage.* are the Next SEKAI engine's flat stage pieces (NextSekaiSkinSlots.Stage).
 const atlasCategories = Object.freeze({
   notes: '音符',
   lane: '轨道',
@@ -27,7 +28,8 @@ const atlasSlots = new Map(
     notes_friction_among_flick notes_friction_among_crtcl notes_friction_among_long notes_damage
     notes_0 notes_1 notes_2 notes_3 notes_4 notes_5 notes_6 ${atlasFlickArrowSlots.join(' ')}`,
     lane: `
-    base dividers judgeLine`,
+    base dividers judgeLine stage.floor stage.divider stage.border stage.judgeLine stage.judgeTick
+    stage.judgeEdge`,
     judgment: `
     miss bad good great perfect auto fast late flickMiss`,
     combo: `

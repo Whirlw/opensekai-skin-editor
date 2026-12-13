@@ -202,10 +202,11 @@ test('切片表单与素材导入可撤销，序列可逐帧预览', async ({ pa
   );
   await page.setInputFiles('#assetInput', { name: 'new.png', mimeType: 'image/png', buffer: original });
   await expect(page.locator('#previewPath')).toHaveText('art/new.png');
+  // The default pack's 41 files include art/next_sekai-1.png for its dynamic stage slots.
   await page.click('#canvasUndoBtn');
-  await expect(page.locator('#fileCount')).toHaveText('40');
-  await page.click('#canvasRedoBtn');
   await expect(page.locator('#fileCount')).toHaveText('41');
+  await page.click('#canvasRedoBtn');
+  await expect(page.locator('#fileCount')).toHaveText('42');
   await panel(page, 'pack');
   await page.click('#manifest');
   const m = JSON.parse(await page.locator('#dialog textarea').inputValue());
@@ -457,7 +458,7 @@ test('默认舞台按遮罩显示曲绘，无封面谱恢复空窗框', async ({
   expect(empty.slice(2)).toEqual(covered.slice(2));
 });
 
-test('4:3 和宽屏从完整背景取景，中央贴图和曲绘遮罩在同一舞台比例下对齐', async ({ page }) => {
+test('窄屏背景保持高度裁掉两侧，宽屏从完整背景取景，中央贴图和曲绘遮罩对齐', async ({ page }) => {
   await page.goto('/');
   await page.click('#startupUseDefaultSkinBtn');
   await page.waitForFunction(() => hasCanvasBg && canvasBgImage?.naturalWidth &&
@@ -479,8 +480,10 @@ test('4:3 和宽屏从完整背景取景，中央贴图和曲绘遮罩在同一�
       AtlasScene.draw(ctx, w, h, 0);
       return baked;
     }
-    const reference = frame(640, 360);
-    return [[640, 480], [800, 360]].map(([w, h]) => {
+    // Background2DView's jacket camera keeps its vertical field of view: a 4:3 frame is a 16:9 frame of the same
+    // height without its sides, and a frame wider than 16:9 shows more of the background beside a 16:9 frame.
+    return [[[720, 540], [960, 540]], [[800, 360], [640, 360]]].map(([[w, h], [rw, rh]]) => {
+      const reference = frame(rw, rh);
       const expanded = frame(w, h).data;
       const dx = (w - reference.width) / 2, dy = (h - reference.height) / 2;
       let maxDifference = 0, borderColors = new Set();
@@ -499,10 +502,10 @@ test('4:3 和宽屏从完整背景取景，中央贴图和曲绘遮罩在同一�
       return [maxDifference, borderColors.size];
     });
   });
-  for (const [difference, colors] of comparisons) {
-    expect(difference).toBeLessThanOrEqual(1);
-    expect(colors).toBeGreaterThan(32);
-  }
+  const [[narrow], [wideDifference, wideColors]] = comparisons;
+  expect(narrow).toBeLessThanOrEqual(1);
+  expect(wideDifference).toBeLessThanOrEqual(1);
+  expect(wideColors).toBeGreaterThan(32);
 });
 
 test('半透明音符和按住的长条在不同分辨率逐行保持原透明度', async ({ page }) => {
@@ -1002,10 +1005,12 @@ test('原版地面闪光的边缘跨过轨道交界和判定线', async ({ page 
   });
   expect(samples.length).toBeGreaterThanOrEqual(4);
   for (const [min, max, left, right, front] of samples) {
-    // Unity BakeMesh gives a 0.896-unit strip on 0.84-unit lane spacing.
-    // The overlapping strip composites twice, and its front edge extends below z=0.
+    // TapEffectView.FitLaneLight draws the strip a lane and a sliver wide (1.267 / 1.075 * 1.02 instead of the
+    // prefab's 1.267): neighbouring lights meet without a seam and overlap at most by the sliver, where the strip
+    // composites twice. Its front edge extends below z=0.
     expect(min).toBeGreaterThan(10);
-    expect(max).toBeCloseTo(255 - (255 - min) ** 2 / 255, 0);
+    expect(max).toBeGreaterThanOrEqual(min);
+    expect(max).toBeLessThanOrEqual(Math.ceil(255 - (255 - min) ** 2 / 255) + 1);
     expect([left, right, front]).toEqual([0, 0, min]);
   }
 });
@@ -1063,7 +1068,7 @@ test('窗口和全屏只缩放所选的横屏比例，原版截图请求使用�
     expect([spec.width, spec.height]).toEqual([width, 1080]);
   }
   await check(1920);
-  for (const width of [2160, 2340, 2400, 1440]) {
+  for (const width of [2160, 2340, 2376, 2400, 1440]) {
     await aspect.selectOption(String(width));
     await check(width);
   }

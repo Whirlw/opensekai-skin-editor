@@ -43,6 +43,40 @@ const AtlasNativePreview = (() => {
     return zip.generateAsync({ type: 'blob', mimeType: 'application/zip' });
   }
 
+  // Silence the length of the level and a margin: PlayService plays a chart only with its audio file.
+  function silence(seconds) {
+    const rate = 22050, frames = Math.ceil(seconds * rate), bytes = new Uint8Array(44 + frames * 2);
+    const view = new DataView(bytes.buffer);
+    const text = (at, value) => [...value].forEach((ch, i) => view.setUint8(at + i, ch.charCodeAt(0)));
+    text(0, 'RIFF'); view.setUint32(4, 36 + frames * 2, true); text(8, 'WAVEfmt ');
+    view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true); text(36, 'data'); view.setUint32(40, frames * 2, true);
+    return bytes;
+  }
+
+  // A dynamic-stage level (Sonolus LevelData, gzip) as an Atlas song package the game sends to the Next SEKAI engine.
+  function stageSong(level) {
+    if (!/^[a-z0-9-]+$/.test(level.name)) throw new Error('动态舞台关卡名称无效');
+    const manifest = {
+      formatVersion: 1, id: 'nextsekai' + level.name.replace(/-/g, ''), title: level.title || level.name,
+      scoreTitle: level.title || level.name, composer: 'Next SEKAI', chartFormat: 'next-rush',
+      audioFileName: 'audio.wav', jacketFileName: '', scoreFileName: 'level-data.json.gz', videoFileName: '',
+      fillerSec: 0, previewStartTimeSec: 0, musicDifficultyType: 'master', playLevel: 30
+    };
+    return [['manifest.json', JSON.stringify(manifest, null, 2)], ['level-data.json.gz', level.bytes],
+      ['audio.wav', silence(Math.max(1, level.end) + 4)]];
+  }
+
+  async function createStageJob(project, level, shot, selections) {
+    const spec = request(project, shot, selections, true);
+    const zip = new JSZip();
+    for (const [name, bytes] of stageSong(level)) zip.file('song/' + name, bytes);
+    zip.file('pack.zip', await (await AtlasArchive.write(project)).arrayBuffer());
+    zip.file('request.json', JSON.stringify(spec, null, 2));
+    return zip.generateAsync({ type: 'blob', mimeType: 'application/zip' });
+  }
+
   function openFrames(files) {
     // Limit the selection to one report and its siblings, including reports copied from older Atlas runs.
     const reports = files.filter(f => f.name === 'report.json');
@@ -115,5 +149,5 @@ const AtlasNativePreview = (() => {
     done.focus();
   }
   const animations = { clear: 'clear', fullCombo: 'fullcombo', allPerfect: 'allperfect', lifeZero: 'finish' };
-  return { animations, request, songFiles, createJob, times, openFrames, show, close };
+  return { animations, request, songFiles, createJob, stageSong, createStageJob, times, openFrames, show, close };
 })();

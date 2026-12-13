@@ -111,6 +111,13 @@ const AtlasDefaultPack = (() => {
         for (const key of keys) {
           const ref = atlasBuiltinSprites[key] || atlasBuiltinSprites['v1:' + key];
           if (ref?.file) slots[key] = await sprite(category, key, ref);
+          else if (key.startsWith('lane.stage.')) {
+            // The Next SEKAI stage pieces sit in set 1's skin atlas. The judge-line end border is pack-only.
+            const stage = AtlasNextSekaiLayout.stageSlots.find(s => s.key === key);
+            if (stage.region === AtlasNextSekaiLayout.piece.JudgeEdge) continue;
+            const { x, y, width, height } = AtlasNextSekaiLayout.region(stage.region);
+            slots[key] = { file: (await art('builtin:next_sekai-1.png')).path, rect: [x, y, width, height] };
+          }
         }
         if (Object.keys(slots).length) add(category, { slots });
       }

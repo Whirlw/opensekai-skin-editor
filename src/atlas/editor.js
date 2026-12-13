@@ -236,7 +236,12 @@
       }
     } else {
       const transformOnly = isBackground() || itemKey.endsWith('.layout') || value.kind === 'sequence';
-      const allowed = transformOnly ? 'position scale' : AtlasSchema.spriteFields(g.category, itemKey);
+      // The Next SEKAI engine scales a stage piece's slice whole into its atlas region; only rect applies.
+      const allowed = transformOnly
+        ? 'position scale'
+        : itemKey.startsWith('lane.stage.')
+          ? 'file rect'
+          : AtlasSchema.spriteFields(g.category, itemKey);
       if (allowed.includes('rect') && asset)
         definitions.push([
           'rect',
@@ -739,7 +744,12 @@
   };
   $('exportSkinBtn').onclick = () => exportZip();
   const capture = button('导出实机定帧任务', () => {
-    if (!currentBeatmap?.atlasNotes || !currentChartZip?.file('manifest.json')) {
+    const stage = $('atlasMode').value === 'stage';
+    if (stage && !AtlasStageScene.status.ready) {
+      status('动态舞台关卡尚未载入', true);
+      return;
+    }
+    if (!stage && (!currentBeatmap?.atlasNotes || !currentChartZip?.file('manifest.json'))) {
       status('请先导入完整的 Atlas 曲包 ZIP，再导出实机任务', true);
       return;
     }
@@ -760,14 +770,18 @@
     }
     const seconds = input(finish ? '末个音符结束后的秒数' : '音乐时间（秒）',
       Math.max(0, getPlaybackTimeSeconds()).toFixed(3));
-    const note = el('p', '多个时间用逗号分隔。任务包含当前资源包、曲包和原版截图请求。');
+    const note = el('p', stage
+      ? '多个时间用逗号分隔。任务包含当前资源包、所选动态舞台关卡的曲包和原版截图请求。'
+      : '多个时间用逗号分隔。任务包含当前资源包、曲包和原版截图请求。');
     showDialog('导出实机定帧任务', [seconds, note], () => {
       const shot = { kind: finish ? 'finish' : 'live', times: AtlasNativePreview.times(val(seconds)),
         fakePerfect };
       if (finish) shot.finishAnimation = animation;
       const current = project, chart = currentChartZip, selections = AtlasScene.selection();
+      const level = stage ? AtlasStageScene.song() : null;
       run(async () => {
-        const job = await AtlasNativePreview.createJob(current, chart, shot, selections);
+        const job = level ? await AtlasNativePreview.createStageJob(current, level, shot, selections)
+          : await AtlasNativePreview.createJob(current, chart, shot, selections);
         if (await downloadBlob(job, current.manifest.packId + '-native-preview.zip'))
           status('已导出实机定帧任务');
       });

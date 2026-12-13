@@ -8,6 +8,9 @@ function createAtlasEffectSurface() {
   const capacity = 512, stride = 13;
   const vertices = new Float32Array(capacity * 4 * stride);
   let count = 0, batchTexture, batchPalette, exportPass, additiveBatch;
+  // The frame's canvas (A, reference pixels to clip space) and camera (P, camera space to reference pixels) maps, and
+  // the screen map between them (warp): a dynamic stage carries each effect to where it put the hit.
+  let canvasMap = null, cameraMap = null, warpMap = null;
   function create() {
     const canvas = document.createElement('canvas');
     const gl = canvas.getContext('webgl', {
@@ -42,12 +45,14 @@ function createAtlasEffectSurface() {
       attribute vec4 sampleBounds, colorTint;
       varying highp vec4 bounds, tint;
       uniform mat3 screen;
-      uniform bool backdrop, holdPass;
+      uniform bool backdrop, holdPass, warped;
       varying highp vec2 uv;
       void main() {
         vec3 p = position;
         vec3 clip = screen * p;
         gl_Position = backdrop ? vec4(p.x*2.0-1.0,1.0-p.y*2.0,0.0,1.0) : vec4(clip.xy,p.z-0.6,p.z);
+        // A screen map keeps w as the mapped one and no near plane, as the game's particle shader does.
+        if (warped && !backdrop) gl_Position = vec4(clip.xy,0.5*clip.z,clip.z);
         if (holdPass) gl_Position = vec4(clip.xy,0.0,1.0);
         uv = texCoord;
         bounds = sampleBounds;
@@ -89,7 +94,7 @@ function createAtlasEffectSurface() {
     }
     gl.useProgram(program);
     const uniforms = {};
-    for (const key of ['screen', 'backdrop', 'holdPass', 'palette'])
+    for (const key of ['screen', 'backdrop', 'holdPass', 'warped', 'palette'])
       uniforms[key] = gl.getUniformLocation(program, key);
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
@@ -152,17 +157,10 @@ function createAtlasEffectSurface() {
     const { gl, uniforms } = renderer;
     const w = c.canvas.width, h = c.canvas.height;
     const { a, b, c: k, d, e, f } = c.getTransform();
-    gl.uniformMatrix3fv(uniforms.screen, false, [
-      (2 * a * focal) / w,
-      (-2 * b * focal) / h,
-      0,
-      (-2 * k * focal) / w,
-      (2 * d * focal) / h,
-      0,
-      (2 * (960 * a + 540 * k + e)) / w - 1,
-      1 - (2 * (960 * b + 540 * d + f)) / h,
-      1
-    ]);
+    canvasMap = [2 * a / w, 2 * k / w, 2 * e / w - 1, -2 * b / h, -2 * d / h, 1 - 2 * f / h, 0, 0, 1];
+    cameraMap = [focal, 0, 960, 0, -focal, 540, 0, 0, 1];
+    warpMap = null;
+    uploadScreen();
     exportPass = pass;
     batchPalette = null;
     gl.uniform4f(uniforms.palette, 0, 0, 0, 0);
@@ -197,6 +195,21 @@ function createAtlasEffectSurface() {
     target = c;
     drewEffects = false;
     return true;
+  }
+  const product = (x, y) => [0, 1, 2].flatMap(r => [0, 1, 2].map(col =>
+    x[r * 3] * y[col] + x[r * 3 + 1] * y[3 + col] + x[r * 3 + 2] * y[6 + col]));
+  function uploadScreen() {
+    const m = product(warpMap ? product(canvasMap, warpMap) : canvasMap, cameraMap);
+    renderer.gl.uniformMatrix3fv(renderer.uniforms.screen, false, [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]]);
+    renderer.gl.uniform1i(renderer.uniforms.warped, warpMap ? 1 : 0);
+  }
+  // A projective map of the reference frame's pixels (3x3 by rows, x right and y down) applied to the effects drawn
+  // after it, or null for none (HitFxScreenMap in the game).
+  function warp(c, map) {
+    if (!renderer || c !== target || warpMap === map) return;
+    flush();
+    warpMap = map;
+    uploadScreen();
   }
   function end() {
     if (!target) return;
@@ -349,5 +362,5 @@ function createAtlasEffectSurface() {
     attempted = true;
     textures = new WeakMap();
   }
-  return { dispose, begin, end, draw, beginHolds, holdStrip, endHolds, invalidate, active: c => !!renderer && target === c };
+  return { dispose, begin, end, draw, warp, beginHolds, holdStrip, endHolds, invalidate, active: c => !!renderer && target === c };
 }

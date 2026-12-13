@@ -129,7 +129,7 @@ const AtlasArchive = (() => {
       });
       total += size;
       const limit = dir ? 0 : name === 'pack.json' ? 256 * 1024 : 8 * MiB;
-      check(size <= limit && total <= 32 * MiB, '资源包超过大小限制：' + name);
+      check(size <= limit && total <= 64 * MiB, '资源包超过大小限制：' + name);
       if (!dir) check(name === 'pack.json' || /\.(png|wav)$/i.test(name), '包内文件类型无效：' + name);
     }
     check(
@@ -209,7 +209,7 @@ const AtlasArchive = (() => {
 
   // confirmUnknown(labels) decides whether unknown slots are dropped. Declining cancels the import (null).
   async function read(file, confirmUnknown) {
-    check(file.size <= 33 * MiB, '资源包 ZIP 超过 33 MiB');
+    check(file.size <= 65 * MiB, '资源包 ZIP 超过 65 MiB');
     const bytes = await file.arrayBuffer();
     const view = new DataView(bytes);
     let eocd = bytes.byteLength - 22;

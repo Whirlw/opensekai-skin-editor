@@ -1001,7 +1001,7 @@ function resetSceneTransport(result) {
   resultRange.hidden = !result;
   ui.progressRange = result ? resultRange : songRange;
   ui.progressRange.disabled = !isStartupWorkspaceReady();
-  resultRange.max = AtlasScene.resultDuration / 1000;
+  resultRange.max = AtlasScene.clockDuration / 1000;
   songRange.value = resultRange.value = 0;
   setClock(0, false);
   displayProgress(0);
