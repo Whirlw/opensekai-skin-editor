@@ -574,7 +574,7 @@ test('默认舞台按遮罩显示曲绘，无封面谱恢复空窗框', async ({
   expect(empty.slice(2)).toEqual(covered.slice(2));
 });
 
-test('窄屏背景保持高度裁掉两侧，宽屏从完整背景取景，中央贴图和曲绘遮罩对齐', async ({ page }) => {
+test('窄屏背景随舞台保持宽度、露出上下，宽屏露出两侧，中央贴图和曲绘遮罩与舞台相对位置不变', async ({ page }) => {
   await page.goto('/');
   await page.click('#startupUseDefaultSkinBtn');
   await page.waitForFunction(() => hasCanvasBg && canvasBgImage?.naturalWidth &&
@@ -596,10 +596,10 @@ test('窄屏背景保持高度裁掉两侧，宽屏从完整背景取景，中�
       AtlasScene.draw(ctx, w, h, 0);
       return baked;
     }
-    // Background2DView's jacket camera keeps its vertical field of view: a 4:3 frame is a 16:9 frame of the same
-    // height without its sides, and a frame wider than 16:9 shows more of the background beside a 16:9 frame.
-    return [[[720, 540], [960, 540]], [[800, 360], [640, 360]]].map(([[w, h], [rw, rh]]) => {
-      const reference = frame(rw, rh);
+    // The background keeps to the lanes: a 4:3 frame is a 16:9 frame of the same width with more above and below,
+    // and a frame wider than 16:9 is a 16:9 frame of the same height with more at the sides.
+    const reference = frame(640, 360);
+    return [[640, 480], [800, 360]].map(([w, h]) => {
       const expanded = frame(w, h).data;
       const dx = (w - reference.width) / 2, dy = (h - reference.height) / 2;
       let maxDifference = 0, borderColors = new Set();
@@ -618,10 +618,10 @@ test('窄屏背景保持高度裁掉两侧，宽屏从完整背景取景，中�
       return [maxDifference, borderColors.size];
     });
   });
-  const [[narrow], [wideDifference, wideColors]] = comparisons;
-  expect(narrow).toBeLessThanOrEqual(1);
-  expect(wideDifference).toBeLessThanOrEqual(1);
-  expect(wideColors).toBeGreaterThan(32);
+  for (const [difference, colors] of comparisons) {
+    expect(difference).toBeLessThanOrEqual(1);
+    expect(colors).toBeGreaterThan(32);
+  }
 });
 
 test('半透明音符和按住的长条在不同分辨率逐行保持原透明度', async ({ page }) => {
