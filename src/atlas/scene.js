@@ -396,12 +396,19 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     map.set(key, entry);
     return entry;
   }
+  // Background2DView's jacket camera keeps its vertical field of view: on a screen narrower than 16:9 the background
+  // keeps its height and loses its sides, while the stage's own view grows taller than 1080 reference units.
+  function backgroundView(vw, vh) {
+    return vh > H ? [(vw * H) / vh, H] : [vw, vh];
+  }
   function backdrop(c, width, height) {
     const vw = view.right - view.left,
       vh = view.bottom - view.top;
     const bw = width,
       bh = height;
-    const jacket = hasCanvasBg ? canvasBgImage : null;
+    // The dynamic stage plays a built-in level whose song package has no jacket.
+    const withJacket = hasCanvasBg && mode !== 'stage';
+    const jacket = withJacket ? canvasBgImage : null;
     if (!bgCache || bgCache.width !== bw || bgCache.height !== bh || bgJacket !== jacket) {
       bgJacket = jacket;
       bgCache = document.createElement('canvas');
@@ -411,14 +418,14 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
       b.fillStyle = '#000';
       b.fillRect(0, 0, bw, bh);
       // Background2DView falls back to the prefab if a custom composition has no drawable planes.
-      const jacketReady = hasCanvasBg && canvasBgImage?.naturalWidth;
+      const jacketReady = withJacket && canvasBgImage?.naturalWidth;
       const layers = background?.layers?.some(l =>
         l.type === 'jacket' ? jacketReady : project.files.has(l.file)
       )
         ? background.layers
         : atlasJacketScene;
       pendingBackground.clear();
-      AtlasSpriteRaster.renderBackground(b, bw, bh, vw, vh, layers, layer => {
+      AtlasSpriteRaster.renderBackground(b, bw, bh, ...backgroundView(vw, vh), layers, layer => {
         if (layer.type === 'jacket') return jacketReady && canvasBgImage;
         const img = image(layer.file);
         if (!img && layer.file) pendingBackground.add(project.files.get(layer.file)?.blob ?? layer.file);
@@ -437,7 +444,7 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     // The prefab sandwiches the two jacket faces between the window and its glass.
     const selected = planes.filter((l, i) =>
       (custom ? l.type === 'jacket' : i > 0 && i < planes.length - 1) === jacket);
-    AtlasSpriteRaster.renderBackground(c, width, height, vw, vh, selected,
+    AtlasSpriteRaster.renderBackground(c, width, height, ...backgroundView(vw, vh), selected,
       l => l.type === 'jacket' ? offline.jacket : image(l.file), jacket);
     if (offline.bgDim) {
       c.globalCompositeOperation = 'source-atop';
@@ -954,15 +961,41 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
       c.restore();
     }
   }
+  // ScoreView.PlayAddScoreAnimation: a judgement's points slide in from the left of their place beside the score
+  // as they fade in over 0.2 s (OutQuad), hold 0.5 s, then vanish. The AddNumber node is shown at scale 1 (its prefab
+  // scale is only the hidden state), and NumberView left-aligns the digits after the plus icon's cell, whose renderer
+  // the game never enables.
+  function addScore(c, text, x, y, elapsed) {
+    if (!(elapsed >= 0 && elapsed < 700) || !(Number(text) > 0)) return;
+    const t = Math.min(1, elapsed / 200),
+      progress = 1 - (1 - t) * (1 - t);
+    const ax = x + (progress - 1) * 0.5 * ppu,
+      ay = y + 0.289 * ppu;
+    for (const layer of ['outline', 'digit']) {
+      const key = 'hud.add.' + layer,
+        layout = slots.get(key + '.layout'),
+        [dx, dy] = transform(layout, ax, ay, atlasHudPoses[key + '.layout']?.[0]);
+      const tint = layer === 'outline' ? [68 / 255, 68 / 255, 102 / 255, 1] : undefined;
+      c.save();
+      c.translate(dx, dy);
+      c.scale(...(layout?.scale || [1, 1]));
+      c.globalAlpha *= progress;
+      [...text].forEach((digit, i) => sprite(c, key + '.' + digit, 0.2 * ppu * (i + 1), 0, { factor: 0.6, tint }));
+      c.restore();
+    }
+  }
   function hud(c, count, total, elapsed, now, layer) {
     count += chart?.atlasGridCount?.(now) || 0;
     total += chart?.atlasGridTotal || 0;
-    if (layer !== 'combo') drawHud(c, count, total);
+    // The add-score motion has moved by a frame when the judging frame is drawn (see AtlasStageScene.frame).
+    if (layer !== 'combo') drawHud(c, count, total, elapsed + 1000 / 60);
     if (layer === 'hud' || autoJudgment === 'auto' || !count) return;
     drawCombo(c, count, elapsed, now);
   }
-  function drawHud(c, count, total) {
-    const points = Math.floor((count * 1000000 + Math.floor(total / 2)) / Math.max(1, total));
+  // `elapsed` is the time in ms since the newest judgement, whose points slide in beside the score.
+  function drawHud(c, count, total, elapsed = Infinity) {
+    const scoreOf = n => Math.floor((n * 1000000 + Math.floor(total / 2)) / Math.max(1, total));
+    const points = scoreOf(count);
     const score = String(points).padStart(8, '0');
     const sl = slots.get('hud.score.layout'),
       ll = slots.get('hud.life.layout');
@@ -1018,6 +1051,7 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
         sprite(c, stem + 'base', x, y);
       }
       numberRow(c, 'hud.score', score, x - 0.0672 * ppu, y + 0.247 * ppu, 0.305 * ppu, 1, 0.94);
+      if (count > 0) addScore(c, String(points - scoreOf(count - 1)), x, y, elapsed);
     }
     c.restore();
     c.save();
@@ -1101,7 +1135,8 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     return true;
   }
   const effectQueue = [];
-  function queueEffect(key, lane, elapsed, seed, { width = 1, angle = 0, birthLane, style = 0 } = {}) {
+  // maps: a dynamic stage's screen maps ({ flat, standing, lane } over reference pixels), as HitFxScreenMap.
+  function queueEffect(key, lane, elapsed, seed, { width = 1, angle = 0, birthLane, style = 0, maps } = {}) {
     const layers = fxTemplates.get(key);
     if (!layers) return;
     const slot = slots.get(key),
@@ -1122,6 +1157,8 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
         effectQueue.push({
           order: (layers[0]?.order || 0) + i,
           draw(c) {
+            // A pack's sequence keeps its own renderers: the game leaves it off the screen map.
+            AtlasEffectSurface.warp(c, null);
             c.globalAlpha = 1;
             c.globalCompositeOperation = layers[0]?.additive ? 'lighter' : 'source-over';
             fx.quad(
@@ -1138,6 +1175,7 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
       return;
     }
     opts.laneFloor = key.startsWith('hitFx.lane.');
+    if (maps) opts.maps = opts.laneFloor ? { flat: maps.lane, standing: maps.lane } : maps;
     opts.birthLane = birthLane;
     opts.holdBeam = key.endsWith('.hold.aura');
     opts.alignBeam = !slot?.file && /(?:long|flick)(?:\.hold)?\.aura$/.test(key);
@@ -1199,13 +1237,15 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     return Math.max(0, now - frame * 1000 / effectFps);
   }
   function hit(n, now, activeLanes) {
-    const elapsed = effectAge(n.start, now);
-    const seed = burstSeed(n, now);
+    // A dynamic stage's hit starts on the engine frame that spawned it, with a seed of its own.
+    const elapsed = n.maps ? Math.max(0, now - n.start) : effectAge(n.start, now);
+    const seed = n.seed ?? burstSeed(n, now);
+    const maps = n.maps;
     const center = n.lane + n.width / 2;
     const prefix = 'hitFx.' + (n.critical ? 'critical.' : '');
     if (n.kind === 'guide' || n.width <= 0) return;
     if (n.category === 2 || n.category === 12 || n.kind === 'trace') {
-      queueEffect(prefix + (n.kind === 'trace' ? 'trace.aura' : 'tick.aura'), center, elapsed, seed, {style: n.style});
+      queueEffect(prefix + (n.kind === 'trace' ? 'trace.aura' : 'tick.aura'), center, elapsed, seed, {style: n.style, maps});
       return;
     }
     // Slot audition previews the matching effect. The autoplay text selector only changes glyphs.
@@ -1220,7 +1260,7 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     for (let i = Math.max(0, Math.floor(n.lane)); i < Math.min(12, Math.ceil(n.lane + n.width)); i++) {
       const bit = 1 << i;
       if (occupied & bit) continue;
-      queueEffect(laneKey, i + 0.5, elapsed, seed + i, {style: n.style});
+      queueEffect(laneKey, i + 0.5, elapsed, seed + i, {style: n.style, maps});
       occupied |= bit;
     }
     activeLanes.set(laneKey, occupied);
@@ -1228,11 +1268,11 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
     const spacing = n.width / count;
     // TapEffectView.TapAura rents one controller per covered lane, including fractional spans.
     for (let i = 0; i < count; i++)
-      queueEffect(base + '.aura', n.lane + (i + 0.5) * spacing, elapsed, seed + i * 7919, {style: n.style});
-    queueEffect(base + '.particles', center, elapsed, seed, {style: n.style});
+      queueEffect(base + '.aura', n.lane + (i + 0.5) * spacing, elapsed, seed + i * 7919, {style: n.style, maps});
+    queueEffect(base + '.particles', center, elapsed, seed, {style: n.style, maps});
     if (n.kind === 'flick')
       queueEffect(base + '.flash', center, elapsed, seed, {
-        width: n.width,
+        width: n.width, maps,
         style: n.style, angle: [0, 15, -15, 180, 165, 195][n.direction] || 0
       });
   }
@@ -1443,7 +1483,14 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
           return;
         }
         if (layer === 'lane') { lanes(c); return; }
-      } else { backdrop(c, width, height); lanes(c); }
+      } else {
+        backdrop(c, width, height);
+        if (mode === 'stage') {
+          drawStage(c, now);
+          return;
+        }
+        lanes(c);
+      }
       if (resultType) {
         if (layer === 'result') previewResult(c, now, resultType, effectPass);
         else if (layer === 'hud' || layer === 'combo') hud(c, events.length, events.length, Infinity, lastNoteEnd, layer);
@@ -1567,6 +1614,124 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
       c.restore();
     }
   }
+  // The dynamic stage: the engine's quads over the pack's art, the live's HUD, combo and judgement.
+  let stageRenderer, stageAtlas = '';
+  function stageArt() {
+    const base = image('builtin:next_sekai-' + builtin.notes + '.png');
+    if (!base) return null;
+    const patches = [];
+    for (const slot of [...AtlasNextSekaiLayout.noteSlots, ...AtlasNextSekaiLayout.stageSlots]) {
+      // LiveSpriteSkin.TryGetArt: only art a pack group binds replaces the atlas's own.
+      const v = owners.has(slot.key) ? slots.get(slot.key) : null;
+      if (!v?.file || v.kind === 'sequence') continue;
+      const img = image(v.file);
+      if (!img) return null;
+      const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+      let rect = v.rect || [0, 0, w, h];
+      // LiveNoteSkin.SliceOf keeps a note slice inside its image.
+      if (slot.key.startsWith('notes.'))
+        rect = [rect[0], rect[1], Math.min(rect[2], w - rect[0]), Math.min(rect[3], h - rect[1])];
+      patches.push({ region: AtlasNextSekaiLayout.region(slot.region), cell: slot.cell, image: img, rect });
+    }
+    return { base, patches };
+  }
+  function drawStage(c, now) {
+    const vw = view.right - view.left, vh = view.bottom - view.top;
+    const status = AtlasStageScene.status;
+    const f = status.ready ? AtlasStageScene.frame(now, vw / vh) : null;
+    if (!f) {
+      label(c, status.error ? '动态舞台载入失败：' + status.error.message : '正在载入动态舞台…', mid, H / 2, 32);
+      return;
+    }
+    stageRenderer ??= AtlasStageRenderer.create();
+    if (!stageRenderer) {
+      label(c, '动态舞台预览需要 WebGL', mid, H / 2, 32);
+      return;
+    }
+    if (stageAtlas !== revision + ':' + builtin.notes || !stageRenderer.ready) {
+      const art = stageArt();
+      if (art) {
+        stageRenderer.setAtlas(art.base, art.patches);
+        stageAtlas = revision + ':' + builtin.notes;
+      }
+    }
+    const batch = f.batch;
+    const frameCanvas = stageRenderer.render({ count: batch.count, corners: batch.corners, rects: batch.textureRects,
+      colors: batch.colors, order: batch.order, flat: batch.flat, recolor: batch.recolor },
+    c.canvas.width, c.canvas.height, vw / vh);
+    c.drawImage(frameCanvas, view.left, view.top, vw, vh);
+    stageHitEffects(c, f, now, vh);
+    // Milliseconds since the newest judged note, as the combo and judgement animate from it.
+    const elapsed = f.judged ? now - f.lastHit * 1000 : Infinity;
+    drawJudgment(c, f.judged ? { start: now - elapsed } : null, elapsed);
+    drawHud(c, f.combo, f.total, f.judged ? now - f.scoredFrom * 1000 : Infinity);
+    if (autoJudgment !== 'auto' && f.combo) drawCombo(c, f.combo, elapsed, now);
+  }
+  // The live's own hit effects where the engine hit its notes (NextSekaiHitEffects): each laid out for the default
+  // stage, then carried by its screen map to where the stage put it.
+  let stageFit = null;
+  function stageHitEffects(c, f, now, vh) {
+    const u = vh / 2, G = AtlasSonolusHitEffects.geometry;
+    // Engine screen units to the reference frame's pixels, and back.
+    const toPixels = [u, 0, mid, 0, -u, H / 2, 0, 0, 1], toEngine = [1 / u, 0, -mid / u, 0, -1 / u, H / 2 / u, 0, 0, 1];
+    if (stageFit?.u !== u) {
+      // The effect camera's lane lines onto the engine's (NextSekaiHitEffects.RefreshLaneFit): its lanes are a
+      // little wider at the line and meet elsewhere.
+      const native = [[-6, 0], [-6, 3], [6, 3], [6, 0]].flatMap(([lane, depth]) => {
+        const [x, y] = AtlasHitParticles.screenPoint([lane * AtlasHitParticles.laneUnit, 0, depth]);
+        return [(x - mid) / u, (H / 2 - y) / u];
+      });
+      const scale = (view.right - view.left) / vh >= 16 / 9 ? 1 : (view.right - view.left) / vh / (16 / 9);
+      const engine = G.laneLineQuad(-6, 6, native[1], native[3], scale, new Float64Array(8));
+      stageFit = { u, map: G.map(native, engine, new Float64Array(9)) };
+    }
+    const tmp = new Float64Array(9);
+    const pixels = (h, fit) => {
+      const m = fit ? G.multiply(h, stageFit.map, new Float64Array(9)) : h;
+      return G.multiply(G.multiply(toPixels, m, tmp), toEngine, new Float64Array(9));
+    };
+    const offset = f.offset * 1000, hits = f.hitFx.hits;
+    effectQueue.length = 0;
+    const activeLanes = new Map();
+    for (let i = hits.length - 1; i >= 0; i--) {
+      const h = hits[i], start = h.time * 1000 + offset;
+      if (now - start >= hitWindow + 1000 / effectFps) break;
+      if (h.view?.u !== u) h.view = {
+        ...h, start, u, seed: (Math.imul(h.entity + 1, 2654435761) ^ 0x53454b41) >>> 0,
+        category: h.category, kind: h.kind === 'tick' ? 'tap' : h.kind,
+        maps: { flat: pixels(h.flat, true), standing: pixels(h.standing, false), lane: pixels(h.laneMap, true) }
+      };
+      hit(h.view, now, activeLanes);
+    }
+    for (const hold of f.hitFx.holds) {
+      const view = f.hitFx.holdView(hold);
+      if (!view) continue;
+      const start = hold.time * 1000 + offset, elapsed = Math.max(0, now - start);
+      const maps = { flat: pixels(view.standing, true), standing: pixels(view.standing, false) };
+      const base = 'hitFx.' + (hold.critical ? 'critical.' : '') + 'long.hold.';
+      const seed = (Math.imul(hold.handle, 2654435761) ^ 0x484f4c44) >>> 0;
+      const path = hold.path;
+      const birthLane = age => {
+        const t = (now - age * 1000 - offset) / 1000;
+        let i = path.length - 1;
+        while (i > 0 && path[i][0] > t) i--;
+        return path[i]?.[1] ?? view.center;
+      };
+      queueEffect(base + 'aura', view.center, elapsed, seed, { width: view.width, birthLane, style: hold.style, maps });
+      queueEffect(base + 'particles', view.center, elapsed, seed, { birthLane, style: hold.style, maps });
+    }
+    if (!effectQueue.length) return;
+    c.save();
+    try {
+      effectQueue.sort((a, b) => a.order - b.order);
+      AtlasHitParticles.begin(c, null);
+      for (const entry of effectQueue) entry.draw(c);
+    } finally {
+      AtlasHitParticles.end();
+      c.restore();
+      effectQueue.length = 0;
+    }
+  }
   function drawJudgment(c, last, elapsed) {
     if (last && elapsed <= 300) {
       const pop = 1 - (1 - Math.min(1, elapsed / 50)) ** 3;
@@ -1672,9 +1837,17 @@ function createAtlasScene(AtlasEffectSurface, AtlasHitParticles, AtlasSpriteRast
       stopSounds();
       mode = next;
       resultEvent = event;
-      resetSceneTransport(next === 'result');
+      // The result and the dynamic stage run on the scene's own clock.
+      resetSceneTransport(next !== 'live');
       requestDraw();
     },
+    // The scene clock's length: the result's, or the dynamic stage level's with a margin after its last note.
+    get clockDuration() {
+      if (mode !== 'stage') return resultDuration;
+      const { ready, end } = AtlasStageScene.status;
+      return ready ? Math.ceil((end + 2) * 1000) : 1000;
+    },
+    get mode() { return mode; },
     source: key => owners.get(key)
   };
 }

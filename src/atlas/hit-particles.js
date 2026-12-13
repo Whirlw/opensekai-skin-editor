@@ -5,6 +5,7 @@ function createAtlasHitParticles(AtlasEffectSurface) {
     cos = Math.cos(27.1 * rad);
   const focal = 540 / Math.tan(25 * rad),
     laneUnit = 0.84;
+  const LANE_LIGHT_WIDTH = Math.fround(Math.fround(1.267 / 1.075) * 1.02);
   const zero = [0, 0, 0],
     right = [1, 0, 0],
     up = [0, 1, 0],
@@ -520,12 +521,16 @@ function createAtlasHitParticles(AtlasEffectSurface) {
     for (let i = 0; i < 3; i++)
       tint[i] = Math.round(255 * track.startColor[i] * (e.fade ? colorAt(e.fade.rgb, t, i + 1) : 1)) / 255;
     const gpu = AtlasEffectSurface.active(c);
+    // A dynamic stage's screen map: horizontal billboards lie on the stage, the rest stand up from it.
+    if (gpu) AtlasEffectSurface.warp(c, opts.maps ? (e.mode === 2 ? opts.maps.flat : opts.maps.standing) : null);
     const opacity = Math.min(1, alpha);
     const src = gpu ? { img, rect, color: tint, palette: opts.palette, opacity: e.additive ? -opacity : opacity }
       : tile(img, rect, tint, opts.style);
     const grow = curve(e.grow ?? 1, t, pick);
     const holdSheet = opts.holdBeam && e.name === 'aura';
-    const width = (holdSheet ? laneUnit : track.size) * grow;
+    // TapEffectView.FitLaneLight: a lane light's strip spans a lane and a sliver, its edges on the lane lines.
+    const strip = opts.laneFloor && e.name.startsWith('white') ? LANE_LIGHT_WIDTH : track.size;
+    const width = (holdSheet ? laneUnit : strip) * grow;
     const height = track.height * (e.growY === undefined ? grow : curve(e.growY, t, pick));
     const pivot = beam ? [e.pivot[0], 0.5] : e.pivot;
     if (!gpu) {
@@ -638,6 +643,8 @@ function createAtlasHitParticles(AtlasEffectSurface) {
     quad,
     place,
     laneUnit,
+    // Where a point of the effect world lands in the 1920x1080 reference frame.
+    screenPoint: v => project(camera(v)),
     begin(c, pass) {
       particleFrame++;
       return AtlasEffectSurface.begin(c, focal, pass);

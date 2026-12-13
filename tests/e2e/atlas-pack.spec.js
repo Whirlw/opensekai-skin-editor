@@ -10,6 +10,13 @@ const settings = async page => {
   await page.click('#openSkinEditorBtn');
 };
 const apply = page => page.getByRole('button', { name: '应用', exact: true }).click();
+const submit = page => page.locator('#dialogForm button[type="submit"]').click();
+// Opens the export dialog and confirms its current group choices.
+const exportPack = async page => {
+  await page.click('#exportSkinBtn');
+  await expect(page.locator('#dialogTitle')).toHaveText('导出资源包');
+  await submit(page);
+};
 
 test('Atlas 上游样包可编辑、撤销并往返导入，保留所有 WAV 字节', async ({ page }) => {
   await page.goto('/');
@@ -36,7 +43,7 @@ test('Atlas 上游样包可编辑、撤销并往返导入，保留所有 WAV 字
   await page.click('#canvasRedoBtn');
   await page.click('#canvasRedoBtn');
   const pending = page.waitForEvent('download');
-  await page.click('#exportSkinBtn');
+  await exportPack(page);
   const download = await pending;
   const zip = await JSZip.loadAsync(await fs.readFile(await download.path()));
   const original = await JSZip.loadAsync(await fs.readFile(fixture));
@@ -51,7 +58,7 @@ test('Atlas 上游样包可编辑、撤销并往返导入，保留所有 WAV 字
   await expect(page.locator('#status')).toContainText('已导入');
 });
 
-test('新建资源组和槽位，跨面板撤销删除、重做，并保留扩展命名空间', async ({ page }) => {
+test('新建资源组列出全部固定槽位，复制内置素材后跨面板撤销删除、重做，并保留扩展命名空间', async ({ page }) => {
   await page.goto('/index.html');
   await page.click('#startupUseDefaultSkinBtn');
   await settings(page);
@@ -59,12 +66,27 @@ test('新建资源组和槽位，跨面板撤销删除、重做，并保留扩�
   await page.getByLabel('类别', { exact: true }).selectOption('lane');
   await page.getByLabel('资源组 ID').fill('track');
   await apply(page);
+  await expect(page.locator('#addSlot')).toBeHidden();
+  await expect(page.locator('#slotChoice option')).toHaveCount(9);
+  await expect(page.locator('#slotChoice option.builtin-slot')).toHaveCount(9);
   await page.click('#exportSkinBtn');
-  await expect(page.locator('#status')).toContainText('请添加槽位');
-  await page.click('#addSlot');
-  await page.getByLabel('槽位 ID').selectOption('lane.base');
-  await apply(page);
+  const track = page.locator('#dialog .export-group', { hasText: 'track' });
+  await expect(track).toContainText('没有可导出的槽位');
+  await expect(track.locator('input')).toBeDisabled();
+  await page.click('#cancel');
+  await page.locator('#slotChoice').selectOption('lane.base');
+  await expect(page.locator('#properties')).toContainText('游戏内置');
+  await page.getByRole('button', { name: '改用自定义素材' }).click();
+  await expect(page.getByLabel('素材来源')).toHaveValue('builtin');
+  await submit(page);
+  await expect(page.locator('#status')).toContainText('已复制内置素材');
+  await expect(page.locator('#slotChoice option.builtin-slot')).toHaveCount(8);
   await expect(page.locator('#properties')).toContainText('lane.base');
+  await page.getByRole('button', { name: '恢复为内置' }).click();
+  await expect(page.locator('#slotChoice option.builtin-slot')).toHaveCount(9);
+  await expect(page.locator('#slotChoice')).toHaveValue('lane.base');
+  await page.click('#canvasUndoBtn');
+  await expect(page.locator('#slotChoice option.builtin-slot')).toHaveCount(8);
   await panel(page, 'pack');
   await page.click('#manifest');
   const manifest = JSON.parse(await page.locator('#dialog textarea').inputValue());
@@ -83,6 +105,100 @@ test('新建资源组和槽位，跨面板撤销删除、重做，并保留扩�
   await page.click('#manifest');
   expect(JSON.parse(await page.locator('#dialog textarea').inputValue()).extensions['test.vendor']).toEqual({
     value: ['保留', 42]
+  });
+});
+
+test('内置槽位可上传文件，导出时默认只勾选改动过的资源组并略过未引用素材', async ({ page }) => {
+  const wav = await (await JSZip.loadAsync(await fs.readFile(fixture))).file('sound/click.wav').async('nodebuffer');
+  await page.goto('/');
+  await page.click('#startupUseDefaultSkinBtn');
+  await settings(page);
+  const groupCount = await page.locator('#groups option').count();
+  await page.locator('#groups').selectOption('default-audio');
+  await page.locator('#slotChoice').selectOption('audio.countdown');
+  await expect(page.locator('#slotChoice option:checked')).toHaveText('countdown · 内置');
+  await page.getByRole('button', { name: '改用自定义素材' }).click();
+  // The countdown cue has no built-in sample to copy.
+  await expect(page.getByLabel('素材来源').locator('option[value="builtin"]')).toHaveCount(0);
+  await page.getByLabel('素材来源').selectOption('upload');
+  const chooser = page.waitForEvent('filechooser');
+  await submit(page);
+  await (await chooser).setFiles({ name: 'countdown.wav', mimeType: 'audio/wav', buffer: wav });
+  await expect(page.locator('#status')).toContainText('已添加 sound/countdown.wav');
+  await expect(page.locator('#slotChoice option:checked')).toHaveText('countdown · countdown.wav');
+  const files = Number(await page.locator('#fileCount').textContent());
+  await page.click('#canvasUndoBtn');
+  await expect(page.locator('#slotChoice option:checked')).toHaveText('countdown · 内置');
+  await expect(page.locator('#fileCount')).toHaveText(String(files - 1));
+  await page.click('#canvasRedoBtn');
+  await page.locator('#slotChoice').selectOption('audio.tap');
+  await page.getByRole('button', { name: '恢复为内置' }).click();
+  await expect(page.locator('#slotChoice option:checked')).toHaveText('tap · 内置');
+
+  await page.click('#exportSkinBtn');
+  const rows = page.locator('#dialog .export-groups .export-group');
+  await expect(rows).toHaveCount(groupCount);
+  const audio = rows.filter({ hasText: '默认音效' });
+  await expect(audio.locator('input')).toBeChecked();
+  const untouched = rows.filter({ hasText: '未改动的默认组' });
+  await expect(untouched).toHaveCount(groupCount - 1);
+  for (const box of await untouched.locator('input').all()) await expect(box).not.toBeChecked();
+  const drop = page.locator('#dialog label', { hasText: '不导出未被引用的素材（1 个）' }).locator('input');
+  await expect(drop).toBeChecked();
+  const pending = page.waitForEvent('download');
+  await submit(page);
+  const out = await JSZip.loadAsync(await fs.readFile(await (await pending).path()));
+  await expect(page.locator('#status')).toContainText('（1 个资源组）');
+  const result = JSON.parse(await out.file('pack.json').async('text'));
+  expect(result.groups.map(g => g.id)).toEqual(['default-audio']);
+  const slots = result.groups[0].slots;
+  expect(slots['audio.countdown']).toEqual({ file: 'sound/countdown.wav' });
+  expect(slots['audio.tap']).toBeUndefined();
+  expect(Object.keys(out.files).filter(n => n !== 'pack.json').sort()).toEqual(
+    [...new Set(Object.values(slots).map(v => v.file))].sort()
+  );
+
+  // The choices stay for the next export; the shortcuts select every group or only edited ones.
+  await page.click('#exportSkinBtn');
+  await expect(audio.locator('input')).toBeChecked();
+  await expect(rows.locator('input:checked')).toHaveCount(1);
+  await page.getByRole('button', { name: '全选', exact: true }).click();
+  await expect(rows.locator('input:checked')).toHaveCount(groupCount);
+  await page.getByRole('button', { name: '只选已改动', exact: true }).click();
+  await expect(rows.locator('input:checked')).toHaveCount(1);
+  await page.getByRole('button', { name: '全不选', exact: true }).click();
+  await submit(page);
+  await expect(page.locator('#dialogError')).toHaveText('请至少选择一个资源组');
+  await page.click('#cancel');
+});
+
+test('只导出部分资源组时同步裁掉预设引用和仅被它们使用的素材', async ({ page }) => {
+  const zip = await JSZip.loadAsync(await fs.readFile(fixture));
+  const m = JSON.parse(await zip.file('pack.json').async('text'));
+  m.extensions = {
+    'opensekai.preset': {
+      name: '分组',
+      categories: { audio: { groups: ['clicks', 'holds'], overrides: { 'audio.tap': null, 'audio.long': 'holds' } } }
+    }
+  };
+  zip.file('pack.json', JSON.stringify(m));
+  await page.goto('/');
+  await page.setInputFiles('#zipInput', { name: 'preset.zip', mimeType: 'application/zip',
+    buffer: await zip.generateAsync({ type: 'nodebuffer' }) });
+  await expect(page.locator('#status')).toContainText('已导入 preset.zip');
+  await page.click('#exportSkinBtn');
+  const rows = page.locator('#dialog .export-groups .export-group');
+  await expect(rows.locator('input:checked')).toHaveCount(2);
+  await rows.filter({ hasText: 'holds' }).locator('input').uncheck();
+  const pending = page.waitForEvent('download');
+  await submit(page);
+  const out = await JSZip.loadAsync(await fs.readFile(await (await pending).path()));
+  expect(Object.keys(out.files).sort()).toEqual(['pack.json', 'sound/click.wav']);
+  const result = JSON.parse(await out.file('pack.json').async('text'));
+  expect(result.groups.map(g => g.id)).toEqual(['clicks']);
+  expect(result.extensions['opensekai.preset'].categories.audio).toEqual({
+    groups: ['clicks'],
+    overrides: { 'audio.tap': null }
   });
 });
 
@@ -132,7 +248,7 @@ test('音效预设导出时逐字节保留原始清单', async ({ page }) => {
   });
   await expect(page.locator('#status')).toContainText('已导入 preset.zip');
   const pending = page.waitForEvent('download');
-  await page.click('#exportSkinBtn');
+  await exportPack(page);
   const out = await JSZip.loadAsync(await fs.readFile(await (await pending).path()));
   expect(await out.file('pack.json').async('nodebuffer')).toEqual(Buffer.from(source));
 });
@@ -170,7 +286,7 @@ test('未知槽位导入前确认：取消保留现状，确认后丢弃槽位�
   await expect(page.locator('#groups option')).toHaveCount(2);
   await expect(page.locator('#fileCount')).toHaveText('2');
   const pending = page.waitForEvent('download');
-  await page.click('#exportSkinBtn');
+  await exportPack(page);
   const out = await JSZip.loadAsync(await fs.readFile(await (await pending).path()));
   expect(Object.keys(out.files).sort()).toEqual(['pack.json', 'sound/click.wav', 'sound/hold.wav']);
   const result = JSON.parse(await out.file('pack.json').async('text'));
@@ -202,10 +318,11 @@ test('切片表单与素材导入可撤销，序列可逐帧预览', async ({ pa
   );
   await page.setInputFiles('#assetInput', { name: 'new.png', mimeType: 'image/png', buffer: original });
   await expect(page.locator('#previewPath')).toHaveText('art/new.png');
+  // The default pack's 41 files include art/next_sekai-1.png for its dynamic stage slots.
   await page.click('#canvasUndoBtn');
-  await expect(page.locator('#fileCount')).toHaveText('40');
-  await page.click('#canvasRedoBtn');
   await expect(page.locator('#fileCount')).toHaveText('41');
+  await page.click('#canvasRedoBtn');
+  await expect(page.locator('#fileCount')).toHaveText('42');
   await panel(page, 'pack');
   await page.click('#manifest');
   const m = JSON.parse(await page.locator('#dialog textarea').inputValue());
@@ -457,7 +574,7 @@ test('默认舞台按遮罩显示曲绘，无封面谱恢复空窗框', async ({
   expect(empty.slice(2)).toEqual(covered.slice(2));
 });
 
-test('4:3 和宽屏从完整背景取景，中央贴图和曲绘遮罩在同一舞台比例下对齐', async ({ page }) => {
+test('窄屏背景保持高度裁掉两侧，宽屏从完整背景取景，中央贴图和曲绘遮罩对齐', async ({ page }) => {
   await page.goto('/');
   await page.click('#startupUseDefaultSkinBtn');
   await page.waitForFunction(() => hasCanvasBg && canvasBgImage?.naturalWidth &&
@@ -479,8 +596,10 @@ test('4:3 和宽屏从完整背景取景，中央贴图和曲绘遮罩在同一�
       AtlasScene.draw(ctx, w, h, 0);
       return baked;
     }
-    const reference = frame(640, 360);
-    return [[640, 480], [800, 360]].map(([w, h]) => {
+    // Background2DView's jacket camera keeps its vertical field of view: a 4:3 frame is a 16:9 frame of the same
+    // height without its sides, and a frame wider than 16:9 shows more of the background beside a 16:9 frame.
+    return [[[720, 540], [960, 540]], [[800, 360], [640, 360]]].map(([[w, h], [rw, rh]]) => {
+      const reference = frame(rw, rh);
       const expanded = frame(w, h).data;
       const dx = (w - reference.width) / 2, dy = (h - reference.height) / 2;
       let maxDifference = 0, borderColors = new Set();
@@ -499,10 +618,10 @@ test('4:3 和宽屏从完整背景取景，中央贴图和曲绘遮罩在同一�
       return [maxDifference, borderColors.size];
     });
   });
-  for (const [difference, colors] of comparisons) {
-    expect(difference).toBeLessThanOrEqual(1);
-    expect(colors).toBeGreaterThan(32);
-  }
+  const [[narrow], [wideDifference, wideColors]] = comparisons;
+  expect(narrow).toBeLessThanOrEqual(1);
+  expect(wideDifference).toBeLessThanOrEqual(1);
+  expect(wideColors).toBeGreaterThan(32);
 });
 
 test('半透明音符和按住的长条在不同分辨率逐行保持原透明度', async ({ page }) => {
@@ -581,6 +700,44 @@ test('半透明音符和按住的长条在不同分辨率逐行保持原透明�
     });
   });
   for (const error of maxErrors) expect(error).toBeLessThanOrEqual(3);
+});
+
+test('取消勾选无损素材后默认包改下 AVIF 和 Opus，尺寸与时长不变，选择会记住', async ({ page }) => {
+  await page.goto('/');
+  // A local server defaults to the lossless originals; the web defaults to the lossy copies.
+  const box = page.locator('#startupLosslessAssets');
+  await expect(box).toBeVisible();
+  await expect(box).toBeChecked();
+  await box.uncheck();
+  await page.reload();
+  await expect(box).not.toBeChecked();
+  const urls = [];
+  page.on('request', r => {
+    if (r.url().includes('/assets/atlas')) urls.push(r.url().split('/assets/')[1]);
+  });
+  await page.click('#startupUseDefaultSkinBtn');
+  await expect(page.locator('#packTitle')).toHaveText('Atlas 默认资源包');
+  expect(urls.filter(u => u.endsWith('.avif')).length).toBeGreaterThan(10);
+  expect(urls.filter(u => u.endsWith('.opus'))).toHaveLength(16);
+  // Only the demo chart's cover is drawn straight from the originals.
+  expect(urls.filter(u => !u.startsWith('atlas-lossy/'))).toEqual(['atlas/background/demo-jacket.png']);
+  const mismatched = await page.evaluate(async () => {
+    const pack = await AtlasDefaultPack.build(),
+      bad = [];
+    for (const [path, asset] of pack.files) {
+      if (path.startsWith('art/notes.line.')) continue;
+      if (path.endsWith('.wav')) {
+        const rice = await (await fetch('assets/atlas/' + path.replace(/\.wav$/, '.rice'))).arrayBuffer();
+        const original = await AtlasArchive.asset(path, new Blob([AtlasAudioCodec.decode(rice)]));
+        if (original.frames !== asset.frames || original.channels !== asset.channels) bad.push(path);
+      } else {
+        const image = await createImageBitmap(await (await fetch('assets/atlas/' + path.replace(/^art\//, ''))).blob());
+        if (image.width !== asset.width || image.height !== asset.height) bad.push(path);
+      }
+    }
+    return bad;
+  });
+  expect(mismatched).toEqual([]);
 });
 
 test('启动卡片可选谱、导入包；取消或导入失败时可继续选择', async ({ page }) => {
@@ -1002,10 +1159,12 @@ test('原版地面闪光的边缘跨过轨道交界和判定线', async ({ page 
   });
   expect(samples.length).toBeGreaterThanOrEqual(4);
   for (const [min, max, left, right, front] of samples) {
-    // Unity BakeMesh gives a 0.896-unit strip on 0.84-unit lane spacing.
-    // The overlapping strip composites twice, and its front edge extends below z=0.
+    // TapEffectView.FitLaneLight draws the strip a lane and a sliver wide (1.267 / 1.075 * 1.02 instead of the
+    // prefab's 1.267): neighbouring lights meet without a seam and overlap at most by the sliver, where the strip
+    // composites twice. Its front edge extends below z=0.
     expect(min).toBeGreaterThan(10);
-    expect(max).toBeCloseTo(255 - (255 - min) ** 2 / 255, 0);
+    expect(max).toBeGreaterThanOrEqual(min);
+    expect(max).toBeLessThanOrEqual(Math.ceil(255 - (255 - min) ** 2 / 255) + 1);
     expect([left, right, front]).toEqual([0, 0, min]);
   }
 });
@@ -1063,7 +1222,7 @@ test('窗口和全屏只缩放所选的横屏比例，原版截图请求使用�
     expect([spec.width, spec.height]).toEqual([width, 1080]);
   }
   await check(1920);
-  for (const width of [2160, 2340, 2400, 1440]) {
+  for (const width of [2160, 2340, 2376, 2400, 1440]) {
     await aspect.selectOption(String(width));
     await check(width);
   }
@@ -1897,11 +2056,11 @@ test('下滑专图覆盖同宽斜箭头，撤销后恢复翻转，导出再导�
   }
   await checkPreview(false);
   await settings(page);
-  await page.click('#addSlot');
-  const picker = page.getByLabel('槽位 ID');
-  await expect(picker.locator('option[value$="_down"]')).toHaveCount(24);
-  await picker.selectOption(down);
-  await apply(page);
+  await expect(page.locator('#slotChoice option.builtin-slot[value$="_down"]')).toHaveCount(24);
+  await page.locator('#slotChoice').selectOption(down);
+  await page.getByRole('button', { name: '改用自定义素材' }).click();
+  await page.getByLabel('素材来源').selectOption('file:arrows.png');
+  await submit(page);
   await expect(page.locator('#properties')).toContainText(down);
   await checkPreview(true);
   await panel(page, 'pack');
@@ -1910,7 +2069,7 @@ test('下滑专图覆盖同宽斜箭头，撤销后恢复翻转，导出再导�
   await page.click('#canvasRedoBtn');
   await checkPreview(true);
   const pending = page.waitForEvent('download');
-  await page.click('#exportSkinBtn');
+  await exportPack(page);
   const file = await (await pending).path();
   const output = await JSZip.loadAsync(await fs.readFile(file));
   expect(JSON.parse(await output.file('pack.json').async('text')).groups[0].slots).toEqual({

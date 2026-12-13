@@ -1,4 +1,8 @@
-"""Run the OpenSekai Game View capture for an unpacked editor job and verify straight RGBA8 pixels."""
+"""Run the OpenSekai Game View capture for an unpacked editor job and verify straight RGBA8 pixels.
+
+A job is the editor's request (editorPreview), or the player's reference for it (playerPack: the same ZIP imported
+and its own preset applied), which the editor's frames are compared against with --reference.
+"""
 import argparse
 import hashlib
 import json
@@ -17,8 +21,9 @@ def read(directory, name):
 
 def frames(directory, request, check_id):
     report = read(directory, "report.json")
-    if check_id and (report.get("editorPreviewId") != request["editorPreview"]["id"]
-                     or not report.get("materialPackDigest")):
+    editor = request.get("editorPreview")
+    if check_id and (not report.get("materialPackDigest")
+                     or editor and report.get("editorPreviewId") != editor["id"]):
         raise ValueError(f"{directory}: missing receipt for the requested material pack")
     shot, = request["shots"]
     sizes = (request["width"], request["height"])
@@ -87,8 +92,10 @@ def main():
         shutil.copy2(job / "pack.zip", run)
         shutil.copy2(job / "request.json", run)
         shutil.copytree(job / "song", run / "song")
+        entry = "CaptureMaterialPreviewFromCommandLine" if read(run, "request.json").get("editorPreview") \
+            else "CaptureFromCommandLine"
         command = [str(args.unity.resolve()), "-projectPath", str(args.project.resolve()),
-                   "-executeMethod", "OpenSekai.EditorTools.Screenshots.ScreenshotSession.CaptureMaterialPreviewFromCommandLine",
+                   "-executeMethod", "OpenSekai.EditorTools.Screenshots.ScreenshotSession." + entry,
                    "-shotRequest", str(run / "request.json")]
         if args.glcore:
             command.append("-force-glcore")

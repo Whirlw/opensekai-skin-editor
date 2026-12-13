@@ -49,6 +49,18 @@ const AtlasStudio = (() => {
   scenes.id = 'atlasMode';
   scenes.add(new Option('打歌', 'live'));
   scenes.add(new Option('结算演出', 'result'));
+  scenes.add(new Option('动态舞台', 'stage'));
+  // The Next SEKAI engine's test levels, as OpenSekai's dynamic stage play-mode tests play them.
+  const stageLevels = document.createElement('select');
+  stageLevels.id = 'atlasStageLevel';
+  stageLevels.setAttribute('aria-label', '动态舞台关卡');
+  stageLevels.hidden = true;
+  for (const level of AtlasStageScene.levels) stageLevels.add(new Option(level.title, level.name));
+  AtlasStageScene.onChange = () => {
+    if (scenes.value === 'stage') resetSceneTransport(true);
+    drawFrame();
+  };
+  stageLevels.onchange = () => AtlasStageScene.select(stageLevels.value);
   const results = document.createElement('select');
   results.id = 'atlasResult';
   results.setAttribute('aria-label', '结算类型');
@@ -63,6 +75,10 @@ const AtlasStudio = (() => {
     results.add(new Option(label, key));
   scenes.onchange = results.onchange = () => {
     results.hidden = scenes.value !== 'result';
+    stageLevels.hidden = scenes.value !== 'stage';
+    byId('resultProgressRange').setAttribute('aria-label', scenes.value === 'stage' ? '动态舞台进度' : '结算进度');
+    if (scenes.value === 'stage' && !AtlasStageScene.status.ready && !AtlasStageScene.status.error)
+      AtlasStageScene.select(stageLevels.value);
     AtlasScene.setMode(scenes.value, results.value);
   };
   const reset = document.createElement('button');
@@ -85,14 +101,15 @@ const AtlasStudio = (() => {
   aspectLabel.className = 'info-section-tag';
   aspectLabel.htmlFor = aspect.id;
   aspectLabel.textContent = '横屏比例';
-  for (const numerator of [16, 18, 19.5, 20])
-    aspect.add(new Option(numerator + ':9', String(numerator * 120)));
-  aspect.add(new Option('4:3', '1440'));
+  // Widths at a height of 1080, as the capture requests them; 22:10 sits between 19.5:9 and 20:9.
+  for (const [label, width] of [['16:9', 1920], ['18:9', 2160], ['19.5:9', 2340], ['22:10', 2376], ['20:9', 2400],
+    ['4:3', 1440]])
+    aspect.add(new Option(label, String(width)));
   aspect.onchange = () => {
     byId('stageViewport').style.setProperty('--stage-ratio', Number(aspect.value) / 1080);
     drawFrame();
   };
-  preview.append(tag, scenes, results, autoJudgment, aspectLabel, aspect, reset);
+  preview.append(tag, scenes, results, stageLevels, autoJudgment, aspectLabel, aspect, reset);
   byId('leftInfoPanel').append(preview);
   preview.id = 'atlasSceneSettings';
   preview.hidden = true;

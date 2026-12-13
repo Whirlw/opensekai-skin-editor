@@ -47,11 +47,21 @@
     applyDialog;
   const past = [],
     future = [];
+  // Export choices for this pack's lineage: group ID → exported, and whether unreferenced files are left out.
+  const exportChoice = new Map();
+  let dropUnreferenced = true,
+    defaults = null;
   const urls = new Map();
   const group = () => project.manifest.groups.find(g => g.id === groupId);
   const isBackground = () => group()?.category === 'background';
   const items = () => Object.entries((isBackground() ? group().layers : group()?.slots) || {});
   const item = () => items().find(([k]) => k === itemKey)?.[1];
+  // Outside backgrounds a category's slots are fixed: each one is either provided here or left built-in.
+  const choices = () => {
+    const g = group();
+    if (!g || isBackground()) return items();
+    return atlasSlots.get(g.category).map(key => [key, Object.hasOwn(g.slots, key) ? g.slots[key] : undefined]);
+  };
   const packMeta = () => project.manifest.extensions?.['opensekai.metadata'];
   const title = () => packMeta()?.displayName || project.manifest.packId;
   const slotName = key => (isBackground() ? '图层 ' + (Number(key) + 1) : key.slice(key.indexOf('.') + 1));
@@ -199,7 +209,24 @@
         : '未选择槽位';
     $('previewPath').textContent = ref || group()?.id || '';
     $('mediaInfo').textContent = asset ? describe(asset) : '';
-    if (!asset) {
+    const builtin = !assetPath && !value && itemKey != null && !isBackground();
+    if (builtin) {
+      $('previewPath').textContent = '游戏内置';
+      const ref = atlasBuiltinSprites[itemKey] || atlasBuiltinSprites['v1:' + itemKey];
+      if (ref?.file && ref.rect) {
+        const canvas = el('canvas');
+        canvas.width = Math.max(1, Math.ceil(ref.rect[2]));
+        canvas.height = Math.max(1, Math.ceil(ref.rect[3]));
+        canvas.setAttribute('aria-label', itemKey + ' 内置贴图');
+        const img = new Image();
+        img.onload = () => canvas.getContext('2d').drawImage(img, ...ref.rect, 0, 0, canvas.width, canvas.height);
+        AtlasImages.attach(img, ref.file.slice('builtin:'.length));
+        visual.append(canvas);
+      } else
+        visual.textContent = itemKey.endsWith('.layout')
+          ? '游戏内置布局 · 自定义后可调整位置和缩放'
+          : '游戏内置素材 · 在预览画面中查看';
+    } else if (!asset) {
       visual.textContent =
         value?.type === 'jacket'
           ? '歌曲封面 · 游戏内随曲目载入'
@@ -236,7 +263,12 @@
       }
     } else {
       const transformOnly = isBackground() || itemKey.endsWith('.layout') || value.kind === 'sequence';
-      const allowed = transformOnly ? 'position scale' : AtlasSchema.spriteFields(g.category, itemKey);
+      // The Next SEKAI engine scales a stage piece's slice whole into its atlas region; only rect applies.
+      const allowed = transformOnly
+        ? 'position scale'
+        : itemKey.startsWith('lane.stage.')
+          ? 'file rect'
+          : AtlasSchema.spriteFields(g.category, itemKey);
       if (allowed.includes('rect') && asset)
         definitions.push([
           'rect',
@@ -315,7 +347,17 @@
       return;
     }
     if (!value) {
-      box.append(el('p', '添加槽位后可编辑属性。', 'hint'));
+      if (!g || isBackground() || itemKey == null) {
+        box.append(el('p', isBackground() ? '添加图层后可编辑属性。' : '选择资源组后可编辑槽位。', 'hint'));
+        return;
+      }
+      readout('类别', atlasCategories[g.category] + ' / ' + g.category);
+      readout('槽位 ID', itemKey);
+      readout('来源', '游戏内置');
+      box.append(
+        el('p', '本组未提供此槽位。游戏会使用启用列表中其他提供它的资源组，都没有时使用内置资源。', 'hint'),
+        button(itemKey.endsWith('.layout') ? '自定义布局' : '改用自定义素材', customize)
+      );
       return;
     }
     readout('类别', atlasCategories[g.category] + ' / ' + g.category);
@@ -373,16 +415,13 @@
     );
     if (asset) box.append(button('替换包内文件', pickReplacement));
     box.append(
-      button(isBackground() ? '移除图层' : '移除槽位', () => {
-        editManifest(
-          (m, draft) => {
-            if (isBackground()) draft.layers.splice(Number(itemKey), 1);
-            else delete draft.slots[itemKey];
-          },
-          '已移除，可撤销',
-          { itemKey: null }
-        );
-      })
+      isBackground()
+        ? button('移除图层', () =>
+            editManifest((m, draft) => draft.layers.splice(Number(itemKey), 1), '已移除图层，可撤销', { itemKey: null })
+          )
+        : button('恢复为内置', () =>
+            editManifest((m, draft) => delete draft.slots[itemKey], '已恢复为内置，可撤销')
+          )
     );
   }
   // Vendor extension objects are opaque and can contain arbitrary strings.
@@ -405,21 +444,27 @@
     editManifest((m, draft) => Object.assign(draft, g), '已更新参数');
   }
   let filteredGroup;
+  const slotSource = value =>
+    value === undefined ? '内置' : entryFile(value)?.split('/').pop() || value.type || '布局';
   function renderSlots() {
-    const all = items();
+    const all = choices();
     const term = $('slotFilter').value.trim().toLowerCase();
+    // 「自定义」 matches every slot this group provides, 「内置」 the rest.
     const visible = all.filter(
-      ([key, v]) => !term || [key, slotName(key), entryFile(v), v.type].join(' ').toLowerCase().includes(term)
+      ([key, v]) =>
+        !term ||
+        [key, slotName(key), slotSource(v), v === undefined ? '' : '自定义', entryFile(v), v?.type]
+          .join(' ')
+          .toLowerCase()
+          .includes(term)
     );
     const picker = $('slotChoice');
     picker.replaceChildren(
-      ...visible.map(
-        ([key, value]) =>
-          new Option(
-            slotName(key) + ' · ' + (entryFile(value)?.split('/').pop() || value.type || '布局'),
-            key
-          )
-      )
+      ...visible.map(([key, value]) => {
+        const option = new Option(slotName(key) + ' · ' + slotSource(value), key);
+        if (value === undefined) option.className = 'builtin-slot';
+        return option;
+      })
     );
     picker.value = itemKey ?? '';
     picker.disabled = !visible.length;
@@ -439,7 +484,7 @@
         project.manifest.extensions?.['opensekai.preset']?.categories?.[first?.category]?.groups?.[0] ||
         first?.id;
     }
-    if (!items().some(([key]) => key === itemKey)) itemKey = items()[0]?.[0] ?? null;
+    if (!choices().some(([key]) => key === itemKey)) itemKey = (items()[0] ?? choices()[0])?.[0] ?? null;
     if (!project.files.has(assetPath)) assetPath = null;
     const live = new Set([...project.files.values()].map(a => a.blob));
     for (const [blob, u] of urls)
@@ -465,12 +510,12 @@
     );
     $('groups').value = groupId ?? '';
     AtlasScene.setProject(project, url);
-    $('slotFilter').hidden = items().length <= 8;
+    $('slotFilter').hidden = choices().length <= 8;
     if (filteredGroup !== groupId || $('slotFilter').hidden) $('slotFilter').value = '';
     filteredGroup = groupId;
     renderSlots();
     $('groupSettings').disabled = !group();
-    $('addSlot').disabled = !group();
+    $('addSlot').hidden = !isBackground();
     $('fileCount').textContent = String(project.files.size);
     $('files').replaceChildren(
       ...Array.from(project.files, ([name, asset]) => {
@@ -592,50 +637,105 @@
   $('addGroup').onclick = () => groupDialog(true);
   $('groupSettings').onclick = () => groupDialog(false);
 
+  // Only background layers are free to add; other categories have fixed slots (see customize).
   $('addSlot').onclick = () => {
-    const g = group(),
-      bg = isBackground();
-    const available = bg
-      ? ['image', 'jacket']
-      : atlasSlots.get(g.category).filter(key => !Object.hasOwn(g.slots, key));
-    if (!available.length) {
-      status('该组已包含全部可用槽位');
-      return;
-    }
-    const target = select(available.map(k => [k, k]));
-    const type = g.category === 'audio' ? 'wav' : 'png';
-    const assets = select([...project.files].filter(([, a]) => a.type === type).map(([p]) => [p, p]));
+    const g = group();
+    const target = select([
+      ['image', 'image'],
+      ['jacket', 'jacket']
+    ]);
+    const assets = select([...project.files].filter(([, a]) => a.type === 'png').map(([p]) => [p, p]));
     const assetLabel = field('引用素材', assets);
-    function toggleAsset() {
-      assetLabel.hidden = target.value.endsWith('.layout') || target.value === 'jacket';
-    }
+    const toggleAsset = () => (assetLabel.hidden = target.value === 'jacket');
     target.onchange = toggleAsset;
     toggleAsset();
-    showDialog(bg ? '添加图层' : '添加槽位', [field(bg ? '图层类型' : '槽位 ID', target), assetLabel], () => {
-      const key = target.value,
-        file = assets.value;
-      if (!assetLabel.hidden && !file)
-        throw new Error('请先在「包内素材」中添加 ' + type.toUpperCase() + ' 文件');
-      let value = { file };
-      if (bg) value = key === 'image' ? { type: key, file } : { type: key };
-      else if (key.endsWith('.layout')) value = { position: [0, 0] };
-      else if (g.category === 'resultFx' && key !== 'resultFx.background' && key.split('.').length === 2) {
-        const a = project.files.get(file);
-        value = {
-          kind: 'sequence',
-          layers: [{ file, frames: [{ rect: [0, 0, a.width, a.height], durationMs: 100 }] }]
-        };
-      }
-      editManifest(
-        (m, draft) => {
-          if (bg) draft.layers.push(value);
-          else draft.slots[key] = value;
-        },
-        '已添加' + (bg ? '图层' : '槽位'),
-        { itemKey: bg ? String(g.layers.length) : key, assetPath: null }
-      );
+    showDialog('添加图层', [field('图层类型', target), assetLabel], () => {
+      const file = assets.value;
+      if (!assetLabel.hidden && !file) throw new Error('请先在「包内素材」中添加 PNG 文件');
+      const value = target.value === 'image' ? { type: 'image', file } : { type: 'jacket' };
+      editManifest((m, draft) => draft.layers.push(value), '已添加图层', {
+        itemKey: String(g.layers.length),
+        assetPath: null
+      });
     });
   };
+
+  // The value a slot takes when it starts referencing file.
+  function slotValue(category, key, file, a = project.files.get(file)) {
+    if (category === 'resultFx' && key !== 'resultFx.background' && key.split('.').length === 2)
+      return { kind: 'sequence', layers: [{ file, frames: [{ rect: [0, 0, a.width, a.height], durationMs: 100 }] }] };
+    return { file };
+  }
+  // Fills a built-in slot of group gid in one undoable step, adding files the pack does not have yet.
+  function provide(gid, key, value, added, message) {
+    const manifest = structuredClone(project.manifest);
+    const g = manifest.groups.find(other => other.id === gid);
+    AtlasSchema.check(g && !Object.hasOwn(g.slots, key), '槽位已变化，请重试');
+    g.slots[key] = value;
+    const files = new Map(project.files);
+    for (const [path, asset] of added || []) if (!files.has(path)) files.set(path, asset);
+    AtlasSchema.validate({ schemaVersion: 1, packId: 'draft', version: '1', groups: [g] }, files);
+    AtlasArchive.checkFiles(manifest, files);
+    commit({ ...project, manifest, files }, message, { groupId: gid, itemKey: key, assetPath: null });
+  }
+  function customize() {
+    const gid = groupId,
+      key = itemKey,
+      { category } = group();
+    if (key.endsWith('.layout')) {
+      // A layout position replaces the built-in pose, so it starts there.
+      const pose = atlasHudPoses[key];
+      const value = { position: pose ? [...pose[0]] : [0, 0] };
+      if (pose && (pose[1][0] !== 1 || pose[1][1] !== 1)) value.scale = [...pose[1]];
+      provide(gid, key, value, null, '已自定义布局，可在「调整切片与布局」中修改');
+      return;
+    }
+    const type = category === 'audio' ? 'wav' : 'png';
+    const sources = [];
+    if (AtlasDefaultPack.hasBuiltin(category, key)) sources.push(['builtin', '复制内置素材']);
+    sources.push(['upload', '从电脑选择 ' + type.toUpperCase() + ' 文件…']);
+    for (const [path, asset] of project.files) if (asset.type === type) sources.push(['file:' + path, path]);
+    const source = select(sources);
+    showDialog(
+      '改用自定义素材',
+      [el('p', key, 'dialog-note'), field('素材来源', source)],
+      () => {
+        if (source.value === 'builtin')
+          run(async () => {
+            status('正在复制内置素材…');
+            const made = await AtlasDefaultPack.builtinSlot(category, key);
+            provide(gid, key, made.value, made.files, '已复制内置素材，可在「包内素材」中编辑');
+          });
+        else if (source.value === 'upload') upload(type, (path, asset) =>
+          provide(gid, key, slotValue(category, key, path, asset), new Map([[path, asset]]), '已添加 ' + path)
+        );
+        else {
+          const path = source.value.slice('file:'.length);
+          provide(gid, key, slotValue(category, key, path), null, '已改用 ' + path);
+        }
+      },
+      false,
+      '确定'
+    );
+  }
+  // Picks one local file and hands it over under a path the pack does not use yet.
+  function upload(type, use) {
+    const picker = el('input');
+    picker.type = 'file';
+    picker.accept = '.' + type;
+    picker.onchange = () => {
+      const f = picker.files[0];
+      if (!f) return;
+      run(async () => {
+        AtlasSchema.check(f.name.toLowerCase().endsWith('.' + type), '需要 ' + type.toUpperCase() + ' 文件');
+        const base = (type === 'wav' ? 'sound/' : 'art/') + f.name;
+        let path = base;
+        for (let n = 2; project.files.has(path); n++) path = base.replace(/(\.\w+)$/, '-' + n + '$1');
+        use(path, await AtlasArchive.asset(path, f));
+      });
+    };
+    picker.click();
+  }
 
   $('addFiles').onclick = () => $('assetInput').click();
   $('assetInput').onchange = e => {
@@ -672,6 +772,8 @@
   };
   async function installPack(next, message, clean) {
     if (!isStartupBeatmapReady()) await AtlasCharts.demo();
+    exportChoice.clear();
+    defaults = null;
     commit(next, message, { groupId: null, itemKey: null, assetPath: null });
     if (clean) saved = next;
     markStartupPackReady();
@@ -739,7 +841,12 @@
   };
   $('exportSkinBtn').onclick = () => exportZip();
   const capture = button('导出实机定帧任务', () => {
-    if (!currentBeatmap?.atlasNotes || !currentChartZip?.file('manifest.json')) {
+    const stage = $('atlasMode').value === 'stage';
+    if (stage && !AtlasStageScene.status.ready) {
+      status('动态舞台关卡尚未载入', true);
+      return;
+    }
+    if (!stage && (!currentBeatmap?.atlasNotes || !currentChartZip?.file('manifest.json'))) {
       status('请先导入完整的 Atlas 曲包 ZIP，再导出实机任务', true);
       return;
     }
@@ -760,14 +867,18 @@
     }
     const seconds = input(finish ? '末个音符结束后的秒数' : '音乐时间（秒）',
       Math.max(0, getPlaybackTimeSeconds()).toFixed(3));
-    const note = el('p', '多个时间用逗号分隔。任务包含当前资源包、曲包和原版截图请求。');
+    const note = el('p', stage
+      ? '多个时间用逗号分隔。任务包含当前资源包、所选动态舞台关卡的曲包和原版截图请求。'
+      : '多个时间用逗号分隔。任务包含当前资源包、曲包和原版截图请求。');
     showDialog('导出实机定帧任务', [seconds, note], () => {
       const shot = { kind: finish ? 'finish' : 'live', times: AtlasNativePreview.times(val(seconds)),
         fakePerfect };
       if (finish) shot.finishAnimation = animation;
       const current = project, chart = currentChartZip, selections = AtlasScene.selection();
+      const level = stage ? AtlasStageScene.song() : null;
       run(async () => {
-        const job = await AtlasNativePreview.createJob(current, chart, shot, selections);
+        const job = level ? await AtlasNativePreview.createStageJob(current, level, shot, selections)
+          : await AtlasNativePreview.createJob(current, chart, shot, selections);
         if (await downloadBlob(job, current.manifest.packId + '-native-preview.zip'))
           status('已导出实机定帧任务');
       });
@@ -802,14 +913,93 @@
     }
     return true;
   }
+  const groupFiles = (g, files) => [...references({ groups: [g] })].filter(Boolean).map(p => [p, files.get(p)?.blob]);
+  // A default-pack group nobody has edited: same entries and the very same file contents.
+  function pristine(g) {
+    const original = defaults?.get(g.id);
+    return Boolean(
+      original &&
+        original.json === JSON.stringify(g) &&
+        original.files.every(([p, blob]) => project.files.get(p)?.blob === blob)
+    );
+  }
   function exportZip() {
-    return run(async () => {
-      const current = project;
-      const name = current.manifest.packId + '.zip';
-      if (!await downloadBlob(await AtlasArchive.write(current), name)) return;
-      saved = current;
-      status('已导出 ' + name);
+    const current = project,
+      name = current.manifest.packId + '.zip';
+    const rows = current.manifest.groups.map(g => {
+      const background = g.category === 'background';
+      const count = background ? g.layers.length : Object.keys(g.slots).length + (g.layout ? 1 : 0);
+      const row = { g, empty: !count, pristine: pristine(g), box: el('input') };
+      row.box.type = 'checkbox';
+      row.box.disabled = row.empty;
+      row.box.checked = !row.empty && (exportChoice.get(g.id) ?? !row.pristine);
+      const label = el('label', undefined, 'export-group'),
+        copy = el('span');
+      copy.append(
+        el('strong', g.displayName || g.id),
+        el(
+          'small',
+          [
+            g.displayName && g.id,
+            atlasCategories[g.category],
+            count + (background ? ' 个图层' : ' 个槽位'),
+            row.pristine && '未改动的默认组',
+            row.empty && '没有可导出的槽位'
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        )
+      );
+      label.append(row.box, copy);
+      row.label = label;
+      return row;
     });
+    const list = el('div', undefined, 'export-groups');
+    list.append(...rows.map(r => r.label));
+    const pick = test => () => rows.forEach(r => (r.box.checked = !r.empty && test(r)));
+    const actions = el('div', undefined, 'dialog-actions export-actions');
+    actions.append(
+      button('全选', pick(() => true)),
+      button('只选已改动', pick(r => !r.pristine)),
+      button('全不选', pick(() => false))
+    );
+    const nodes = [
+      el('p', '勾选要写入 ZIP 的资源组。未导出的类别和槽位在游戏中使用内置资源。', 'dialog-note'),
+      actions,
+      list
+    ];
+    const orphans = AtlasArchive.unreferenced(current).length;
+    let drop;
+    if (orphans) {
+      drop = el('input');
+      drop.type = 'checkbox';
+      drop.checked = dropUnreferenced;
+      const label = el('label', undefined, 'export-group');
+      label.append(drop, el('span', '不导出未被引用的素材（' + orphans + ' 个）'));
+      nodes.push(label);
+    }
+    showDialog(
+      '导出资源包',
+      nodes,
+      () => {
+        const keep = new Set(rows.filter(r => r.box.checked).map(r => r.g.id));
+        AtlasSchema.check(keep.size, '请至少选择一个资源组');
+        const out = AtlasArchive.subset(current, keep, drop?.checked);
+        AtlasArchive.validate(out);
+        for (const r of rows) if (!r.empty) exportChoice.set(r.g.id, r.box.checked);
+        if (drop) dropUnreferenced = drop.checked;
+        // Leaving out an edited group keeps the close warning; default reference copies are no loss.
+        const complete = rows.every(r => r.box.checked || r.empty || r.pristine);
+        const partial = keep.size < rows.length;
+        run(async () => {
+          if (!(await downloadBlob(await AtlasArchive.write(out), name))) return;
+          if (complete) saved = current;
+          status('已导出 ' + name + (partial ? '（' + keep.size + ' 个资源组）' : ''));
+        });
+      },
+      false,
+      '导出'
+    );
   }
   $('canvasUndoBtn').onclick = () => travel(past, future, '已撤销');
   $('canvasRedoBtn').onclick = () => travel(future, past, '已重做');
@@ -853,10 +1043,51 @@
       status('已载入' + (file?.name || '内置演示谱面'));
     });
   }
+  // The canvas loading card, shown only when the work outlasts a short delay so fast loads do not flash.
+  function loadingCard(title) {
+    const overlay = $('loadingOverlay');
+    let shown = 0;
+    $('loadingTitle').textContent = title;
+    $('loadingPercent').textContent = '0%';
+    $('progressBarFill').style.width = '0%';
+    $('loadingFileText').textContent = '';
+    const timer = setTimeout(() => overlay.classList.add('active'), 200);
+    const mb = bytes => (bytes / 1048576).toFixed(1);
+    return {
+      progress(loaded, total) {
+        if (!total) return;
+        // Totals grow as responses arrive, so the bar never moves backwards.
+        shown = Math.max(shown, Math.min(1, loaded / total));
+        $('loadingPercent').textContent = Math.round(shown * 100) + '%';
+        $('progressBarFill').style.width = shown * 100 + '%';
+        $('loadingFileText').textContent = mb(loaded) + ' / ' + mb(total) + ' MB';
+      },
+      close() {
+        clearTimeout(timer);
+        overlay.classList.remove('active');
+      }
+    };
+  }
+  // The web chooses between lossy and lossless built-in downloads; file:// always has the originals.
+  {
+    const box = $('startupLosslessAssets');
+    $('startupLosslessOption').hidden = !AtlasImages.canChoose;
+    box.checked = AtlasImages.lossless();
+    box.onchange = () => AtlasImages.setLossless(box.checked);
+  }
   window.AtlasWorkspace = {
     startDefault() {
       return run(async () => {
-        if (!project) await installPack(await AtlasDefaultPack.build(), '默认资源包已就绪', true);
+        if (project) return;
+        const card = loadingCard('正在下载默认资源包');
+        try {
+          const pack = await AtlasDefaultPack.build(card.progress);
+          await installPack(pack, '默认资源包已就绪', true);
+          // Groups still equal to these are reference copies of the built-in art.
+          defaults = new Map(pack.manifest.groups.map(g => [g.id, { json: JSON.stringify(g), files: groupFiles(g, pack.files) }]));
+        } finally {
+          card.close();
+        }
       });
     },
     loadChart,

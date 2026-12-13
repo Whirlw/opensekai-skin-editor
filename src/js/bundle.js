@@ -125,6 +125,9 @@ window.ATLAS_I18N_EN = {
     导出皮肤: 'Export skin',
     导入资源包: 'Import resource pack',
     从默认资源包开始: 'Start with default pack',
+    正在下载默认资源包: 'Downloading the default pack',
+    下载无损原版素材: 'Download lossless original assets',
+    '预览与游戏逐像素一致，但下载量大得多': 'Pixel-exact with the game, but a much larger download',
     导出资源包: 'Export resource pack',
     保存到资源包: 'Save to resource pack',
     素材与贴图: 'Assets and textures',
@@ -1001,7 +1004,7 @@ function resetSceneTransport(result) {
   resultRange.hidden = !result;
   ui.progressRange = result ? resultRange : songRange;
   ui.progressRange.disabled = !isStartupWorkspaceReady();
-  resultRange.max = AtlasScene.resultDuration / 1000;
+  resultRange.max = AtlasScene.clockDuration / 1000;
   songRange.value = resultRange.value = 0;
   setClock(0, false);
   displayProgress(0);

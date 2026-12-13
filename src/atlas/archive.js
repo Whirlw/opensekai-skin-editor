@@ -129,7 +129,7 @@ const AtlasArchive = (() => {
       });
       total += size;
       const limit = dir ? 0 : name === 'pack.json' ? 256 * 1024 : 8 * MiB;
-      check(size <= limit && total <= 32 * MiB, '资源包超过大小限制：' + name);
+      check(size <= limit && total <= 64 * MiB, '资源包超过大小限制：' + name);
       if (!dir) check(name === 'pack.json' || /\.(png|wav)$/i.test(name), '包内文件类型无效：' + name);
     }
     check(
@@ -209,7 +209,7 @@ const AtlasArchive = (() => {
 
   // confirmUnknown(labels) decides whether unknown slots are dropped. Declining cancels the import (null).
   async function read(file, confirmUnknown) {
-    check(file.size <= 33 * MiB, '资源包 ZIP 超过 33 MiB');
+    check(file.size <= 65 * MiB, '资源包 ZIP 超过 65 MiB');
     const bytes = await file.arrayBuffer();
     const view = new DataView(bytes);
     let eocd = bytes.byteLength - 22;
@@ -271,6 +271,44 @@ const AtlasArchive = (() => {
     return json;
   }
 
+  // Files the pack's groups and icon do not reference.
+  function unreferenced(project) {
+    const refs = fileRefs(project.manifest.groups);
+    refs.add(project.manifest.extensions?.['opensekai.metadata']?.icon);
+    return [...project.files.keys()].filter(name => !refs.has(name));
+  }
+  // The pack with only the groups in keep: preset references to the others go, and so do files only
+  // they used, plus every unreferenced file when dropUnreferenced is set. Unchanged packs stay as they are.
+  function subset(project, keep, dropUnreferenced) {
+    const manifest = structuredClone(project.manifest);
+    const before = fileRefs(manifest.groups);
+    manifest.groups = manifest.groups.filter(g => keep.has(g.id));
+    const preset = manifest.extensions?.['opensekai.preset'];
+    if (isObject(preset?.categories) && Object.keys(preset.categories).length) {
+      for (const [category, config] of Object.entries(preset.categories)) {
+        if (!isObject(config)) continue;
+        if (isObject(config.overrides))
+          for (const [key, source] of Object.entries(config.overrides))
+            if (source !== null && !keep.has(source)) delete config.overrides[key];
+        if (Array.isArray(config.groups) && config.groups.length) {
+          config.groups = config.groups.filter(id => keep.has(id));
+          if (!config.groups.length) delete preset.categories[category];
+        }
+      }
+      if (!Object.keys(preset.categories).length) delete manifest.extensions['opensekai.preset'];
+    }
+    const kept = fileRefs(manifest.groups);
+    const icon = manifest.extensions?.['opensekai.metadata']?.icon;
+    kept.add(icon);
+    before.add(icon);
+    const files = new Map(
+      [...project.files].filter(([name]) => kept.has(name) || (!dropUnreferenced && !before.has(name)))
+    );
+    if (manifest.groups.length === project.manifest.groups.length && files.size === project.files.size)
+      return project;
+    return { manifest, files };
+  }
+
   async function write(project) {
     if (originals.has(project)) return originals.get(project);
     const zip = new JSZip();
@@ -283,5 +321,5 @@ const AtlasArchive = (() => {
     return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: 'application/zip' });
   }
 
-  return { read, write, validate, checkFiles, asset, parseJson, pretty };
+  return { read, write, subset, unreferenced, validate, checkFiles, asset, parseJson, pretty };
 })();

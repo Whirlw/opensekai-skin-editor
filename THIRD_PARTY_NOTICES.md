@@ -102,10 +102,41 @@ SOFTWARE.
 
 槽位标识及测试样包来自 [OpenSekai Atlas](https://github.com/Whirlw/opensekai-atlas/tree/e6a02b80f844eaeb5ad9a49b24732a4afdddaaf4)。
 
+动态舞台的音符与舞台图集 `assets/atlas/next_sekai-1.png`、`next_sekai-2.png` 来自 [OpenSekai Atlas e3bbce2](https://github.com/Whirlw/opensekai-atlas/tree/e3bbce245336361e773af96f2f84b43f84d0e75a) 的 `Assets/Game/Resources/live/note/custom01|custom02/textures/next_sekai.png`。`src/atlas/next-sekai-layout.js` 及 `src/atlas/next-sekai/` 中的解释器移植自同一版本的 `OpenSekai.Core/NextSekai`。
+
+
 ```text
 MIT License
 
 Copyright (c) 2026 Open Sekai Community contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Next SEKAI 引擎与动态舞台测试关卡
+
+`assets/next-sekai/` 中编译后的 Next SEKAI 游玩引擎（EnginePlay、EngineRom、EngineConfiguration）及 `assets/next-sekai/levels/` 的八个测试关卡，取自 OpenSekai Atlas 随附的上游副本（[sonolus-next-sekai-engine](https://github.com/Next-SEKAI/sonolus-next-sekai-engine/tree/bfe61449e20484fd403d5314aba61a740aab3486)），使用 MIT 许可：
+
+```text
+MIT License
+
+Copyright (c) 2025 Kyle Chang
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
