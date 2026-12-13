@@ -8,8 +8,39 @@ const AtlasDefaultPack = (() => {
   const alignedBeam = /(?:long|flick)(?:\.hold)?\.aura$/;
   const groupId = category => 'default-' + category.toLowerCase();
 
-  // onProgress(loaded, total) follows the downloads in bytes; total grows as responses arrive.
-  async function build(onProgress) {
+  // Atlas v1 rects are whole pixels outside notes. A full-image rect is the default.
+  function pixelRect(rect, { width, height }) {
+    if (!rect) return undefined;
+    const x = Math.max(0, Math.round(rect[0])),
+      y = Math.max(0, Math.round(rect[1]));
+    const r = [
+      x,
+      y,
+      Math.min(width, Math.round(rect[0] + rect[2])) - x,
+      Math.min(height, Math.round(rect[1] + rect[3])) - y
+    ];
+    return r[0] || r[1] || r[2] !== width || r[3] !== height ? r : undefined;
+  }
+  const builtinSprite = key => {
+    const ref = atlasBuiltinSprites[key] || atlasBuiltinSprites['v1:' + key];
+    return ref?.file ? ref : null;
+  };
+  const stagePiece = key => {
+    const stage = AtlasNextSekaiLayout.stageSlots.find(s => s.key === key);
+    // The judge-line end border is pack-only.
+    return stage && stage.region !== AtlasNextSekaiLayout.piece.JudgeEdge ? stage : null;
+  };
+  // Whether the slot has a built-in image or sound the editor can copy into a pack.
+  function hasBuiltin(category, key) {
+    if (category === 'audio') return builtinAudio.split(' ').includes(key.slice('audio.'.length));
+    if (category === 'hitFx') return key.endsWith('.trail') || !alignedBeam.test(key);
+    if (category === 'background' || key.endsWith('.layout')) return false;
+    return Boolean(builtinSprite(key) || (key.startsWith('lane.stage.') && stagePiece(key)));
+  }
+
+  // One download session. onProgress(loaded, total) follows the downloads in bytes; total grows as
+  // responses arrive. Each built-in source loads once and only referenced copies enter files.
+  function session(onProgress) {
     const files = new Map(),
       sources = new Map(),
       sizes = new Map();
@@ -20,7 +51,6 @@ const AtlasDefaultPack = (() => {
       for (const [l, t] of sizes.values()) (sum += l), (all += t);
       onProgress?.(sum, all);
     }
-    // Loads each built-in source once. Only referenced copies enter the pack.
     function load(source) {
       const name = source.replace(/^builtin:/, '');
       if (!sources.has(name))
@@ -38,19 +68,6 @@ const AtlasDefaultPack = (() => {
       return { path: target, asset };
     }
     const art = source => copy(source, 'art/' + source.replace(/^builtin:/, ''));
-    // Atlas v1 rects are whole pixels outside notes. A full-image rect is the default.
-    function pixelRect(rect, { width, height }) {
-      if (!rect) return undefined;
-      const x = Math.max(0, Math.round(rect[0])),
-        y = Math.max(0, Math.round(rect[1]));
-      const r = [
-        x,
-        y,
-        Math.min(width, Math.round(rect[0] + rect[2])) - x,
-        Math.min(height, Math.round(rect[1] + rect[3])) - y
-      ];
-      return r[0] || r[1] || r[2] !== width || r[3] !== height ? r : undefined;
-    }
     async function crop(source, rect, target) {
       const asset = await load(source);
       const bitmap = await createImageBitmap(asset.blob, ...rect);
@@ -79,33 +96,46 @@ const AtlasDefaultPack = (() => {
         if (field !== 'file' && field !== 'rect' && ref[field] !== undefined) slot[field] = ref[field];
       return slot;
     }
-
-    // Slots resolve in parallel, so every download starts at once; keys keep their catalog order.
-    const slotsOf = async (keys, make) =>
-      Object.fromEntries(
-        (await Promise.all(keys.map(async key => [key, await make(key)]))).filter(([, slot]) => slot)
-      );
-    const body = async category => {
-      const keys = atlasSlots.get(category) || [];
-      if (category === 'audio')
-        return {
-          slots: await slotsOf(keys, async key => {
-            const name = key.slice('audio.'.length);
-            if (!builtinAudio.split(' ').includes(name)) return null;
-            const file = 'audio/se_live_' + name.replace(/[A-Z]/g, c => '_' + c.toLowerCase()) + '.wav';
-            return { file: (await copy(file, file)).path };
-          })
-        };
+    // The built-in copy of one slot, or null when the slot has none (see hasBuiltin).
+    async function slot(category, key) {
+      if (!hasBuiltin(category, key)) return null;
+      if (category === 'audio') {
+        const name = key.slice('audio.'.length);
+        const file = 'audio/se_live_' + name.replace(/[A-Z]/g, c => '_' + c.toLowerCase()) + '.wav';
+        return { file: (await copy(file, file)).path };
+      }
+      // The player's particle templates sample these two textures.
       if (category === 'hitFx')
-        // The player's particle templates sample these two textures.
         return {
-          templateSet: 1,
-          slots: await slotsOf(keys, async key => {
-            if (key.endsWith('.trail')) return { file: (await art('builtin:tex_note_tail_01_v2.png')).path };
-            if (alignedBeam.test(key)) return null;
-            return { file: (await art('builtin:tex_note_common_all_v2.png')).path };
-          })
+          file: (await art(key.endsWith('.trail') ? 'builtin:tex_note_tail_01_v2.png' : 'builtin:tex_note_common_all_v2.png'))
+            .path
         };
+      // The preview's default note set is MaterialBuiltinSelection's set 1.
+      const ref = builtinSprite(key);
+      if (ref) return sprite(category, key, ref);
+      // The Next SEKAI stage pieces sit in set 1's skin atlas.
+      const { x, y, width, height } = AtlasNextSekaiLayout.region(stagePiece(key).region);
+      return { file: (await art('builtin:next_sekai-1.png')).path, rect: [x, y, width, height] };
+    }
+    return { files, copy, slot };
+  }
+
+  // The built-in copy of one slot with the files it needs, for an existing pack.
+  async function builtinSlot(category, key) {
+    const s = session();
+    const value = await s.slot(category, key);
+    return value && { value, files: s.files };
+  }
+
+  async function build(onProgress) {
+    const { files, copy, slot } = session(onProgress);
+    // Slots resolve in parallel, so every download starts at once; keys keep their catalog order.
+    const slotsOf = async keys =>
+      Object.fromEntries(
+        (await Promise.all(keys.map(async key => [key, await slot(categoryOf(key), key)]))).filter(([, v]) => v)
+      );
+    const categoryOf = key => key.slice(0, key.indexOf('.'));
+    const body = async category => {
       if (category === 'background') {
         const layer = async (value, mask = false) => {
           const { type, file, rect, mask: masks, ...rest } = value;
@@ -122,18 +152,9 @@ const AtlasDefaultPack = (() => {
         };
         return { layers: await Promise.all(atlasJacketScene.map(l => layer(l))) };
       }
-      // The preview's default note set is MaterialBuiltinSelection's set 1.
-      const slots = await slotsOf(keys, async key => {
-        const ref = atlasBuiltinSprites[key] || atlasBuiltinSprites['v1:' + key];
-        if (ref?.file) return sprite(category, key, ref);
-        if (!key.startsWith('lane.stage.')) return null;
-        // The Next SEKAI stage pieces sit in set 1's skin atlas. The judge-line end border is pack-only.
-        const stage = AtlasNextSekaiLayout.stageSlots.find(s => s.key === key);
-        if (stage.region === AtlasNextSekaiLayout.piece.JudgeEdge) return null;
-        const { x, y, width, height } = AtlasNextSekaiLayout.region(stage.region);
-        return { file: (await art('builtin:next_sekai-1.png')).path, rect: [x, y, width, height] };
-      });
-      return Object.keys(slots).length ? { slots } : null;
+      const slots = await slotsOf(atlasSlots.get(category) || []);
+      if (!Object.keys(slots).length) return null;
+      return category === 'hitFx' ? { templateSet: 1, slots } : { slots };
     };
     const categories = Object.keys(atlasCategories),
       bodies = await Promise.all(categories.map(body));
@@ -153,5 +174,5 @@ const AtlasDefaultPack = (() => {
     AtlasArchive.validate(pack);
     return pack;
   }
-  return { build };
+  return { build, builtinSlot, hasBuiltin };
 })();

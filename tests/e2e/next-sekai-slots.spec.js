@@ -11,9 +11,12 @@ const settings = async page => {
   await page.click('#openSkinEditorBtn');
 };
 const apply = page => page.getByRole('button', { name: '应用', exact: true }).click();
-const exported = async page => {
+// Exports the groups the dialog suggests, or every group when all is set.
+const exported = async (page, all = false) => {
   const pending = page.waitForEvent('download');
   await page.click('#exportSkinBtn');
+  if (all) await page.getByRole('button', { name: '全选', exact: true }).click();
+  await page.locator('#dialogForm button[type="submit"]').click();
   const download = await pending;
   return { path: await download.path(), zip: await JSZip.loadAsync(await fs.readFile(await download.path())) };
 };
@@ -58,7 +61,7 @@ test('默认资源包带动态舞台五个内置槽位，导出再导入保留',
   await page.goto('/');
   await page.click('#startupUseDefaultSkinBtn');
   await expect(page.locator('#packTitle')).toHaveText('Atlas 默认资源包');
-  const { path: zipPath, zip } = await exported(page);
+  const { path: zipPath, zip } = await exported(page, true);
   const manifest = JSON.parse(await zip.file('pack.json').async('text'));
   const lane = manifest.groups.find(g => g.category === 'lane');
   for (const slot of layout.stageSlots) {
@@ -98,7 +101,9 @@ test('六个动态舞台槽位直接导入，只开放切片编辑，切片修�
   await expect(page.locator('#dialog')).not.toContainText('发现未知槽位');
   await settings(page);
   await page.locator('#groups').selectOption('stage');
-  await expect(page.locator('#slotChoice option')).toHaveCount(6);
+  // A lane group lists all nine fixed lane slots; this one provides the six stage pieces.
+  await expect(page.locator('#slotChoice option')).toHaveCount(9);
+  await expect(page.locator('#slotChoice option:not(.builtin-slot)')).toHaveCount(6);
   await page.locator('#slotChoice').selectOption('lane.stage.judgeLine');
   await page.getByRole('button', { name: '调整切片与布局' }).click();
   const legends = page.locator('#dialog fieldset legend');
@@ -135,6 +140,7 @@ test('完整资源包导入无未知槽位，动态舞台槽位齐全，未修�
   for (const key of stageKeys) await expect(page.locator('#slotChoice option[value="' + key + '"]')).toHaveCount(1);
   const pending = page.waitForEvent('download');
   await page.click('#exportSkinBtn');
+  await page.locator('#dialogForm button[type="submit"]').click();
   expect(await fs.readFile(await (await pending).path())).toEqual(source);
 });
 

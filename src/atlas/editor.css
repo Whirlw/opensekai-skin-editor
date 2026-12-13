@@ -254,3 +254,60 @@ html[data-editor='atlas'] #skinEditorDialog {
   z-index: 1;
 }
 #atlasSceneSettings > small:empty { display: none; }
+#dialog .export-groups {
+  display: grid;
+  gap: 2px;
+  max-height: 46vh;
+  overflow: auto;
+  padding: 4px;
+  background: #201d27;
+  border-radius: 6px;
+}
+#dialog .export-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+#dialog .export-groups .export-group:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+#dialog .export-group:has(input:disabled) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+#dialog .export-group input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  padding: 0;
+  accent-color: #a9d7ff;
+}
+#dialog .export-group span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+#dialog .export-group strong {
+  font-weight: 600;
+  font-size: 13px;
+}
+#dialog .export-group small {
+  color: var(--text-secondary);
+}
+#dialog .export-actions {
+  justify-content: flex-start;
+  margin-bottom: 8px;
+}
+#workspace #slotChoice option.builtin-slot {
+  color: var(--text-secondary);
+}
+#properties .hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
